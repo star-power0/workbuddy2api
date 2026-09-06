@@ -31,6 +31,11 @@ type Config struct {
 	RedisMode    string
 	SoftCooldown time.Duration // 429 冷却，默认 60s
 	RefreshSkew  time.Duration // token 提前刷新窗口，默认 10m
+	// Allowlist 模型白名单：空 = 全部放行；非空时 /v1/models 过滤 + chat 校验 403。
+	// admin 改白名单直接替换本 slice（引用不可变，并发读安全）。
+	Allowlist []string
+	// Admin 状态页依赖（可零值：对应能力降级）。
+	Admin AdminExtras
 }
 
 // Handler 主路由。
@@ -55,6 +60,7 @@ func NewHandler(cfg Config) *Handler {
 	h.mux.HandleFunc("GET /v1/models", h.withAuth(h.models))
 	h.mux.HandleFunc("GET /status", h.withAuth(h.status))
 	h.mux.HandleFunc("GET /healthz", h.healthz)
+	h.registerAdmin(cfg.Admin)
 	return h
 }
 
@@ -135,12 +141,36 @@ const (
 	modelsFetchFailCooldown = 5 * time.Minute
 )
 
-// models 返回模型列表：优先动态（缓存 1h），失败回退静态表。
+// models 返回模型列表：优先动态（缓存 1h），失败回退静态表；白名单非空时过滤。
 func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
-		"data":   h.modelList(),
+		"data":   filterModels(h.modelList(), h.cfg.Allowlist),
 	})
+}
+
+// filterModels 按白名单 id 过滤模型条目；白名单空 = 全部放行。
+func filterModels(list []map[string]any, allowlist []string) []map[string]any {
+	if len(allowlist) == 0 {
+		return list
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, m := range list {
+		if id, ok := m["id"].(string); ok && allowlisted(allowlist, id) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// allowlisted 精确匹配白名单。
+func allowlisted(allowlist []string, model string) bool {
+	for _, a := range allowlist {
+		if a == model {
+			return true
+		}
+	}
+	return false
 }
 
 // modelList 动态获取模型列表并包装成 OpenAI 格式（含 context_length）。
@@ -210,13 +240,22 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var peek struct {
-		Stream bool `json:"stream"`
+		Stream bool   `json:"stream"`
+		Model  string `json:"model"`
 	}
 	_ = json.Unmarshal(body, &peek)
 
 	// 请求级统计：出口即打一行表格日志（任何路径都会走到）。
 	st := newChatStat(time.Now(), body, peek.Stream)
 	defer st.done()
+
+	// 白名单门禁：非空时请求模型必须在列内（zcode-api 同语义 403 model_not_allowed）。
+	if len(h.cfg.Allowlist) > 0 && !allowlisted(h.cfg.Allowlist, st.model) {
+		st.status = http.StatusForbidden
+		writeOpenAIError(w, http.StatusForbidden, "model_not_allowed",
+			"model "+st.model+" not in allowlist")
+		return
+	}
 
 	tried := map[string]bool{}
 	var lastErr error
@@ -337,6 +376,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			_ = upstream.Stream(w, stats)
 			st.ttfb = stats.TTFB()
 			st.toks, _ = stats.Tokens()
+			st.inToks = stats.InputTokens()
+			st.credit = stats.Credit()
 			rc.Close()
 			return
 		}
@@ -351,6 +392,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, resp)
 		st.status = http.StatusOK
 		st.toks = completionTokens(resp)
+		st.inToks = syncInputTokens(resp)
+		st.credit = syncCredit(resp)
 		return
 	}
 	msg := "all accounts unavailable (cooling/disabled)"

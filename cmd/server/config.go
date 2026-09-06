@@ -18,6 +18,9 @@ type Config struct {
 	StateFile string `json:"state_file"` // ./data/state.json
 	Region    string `json:"region"`     // 只收 "cn"
 
+	// ModelAllowlist 模型白名单：空 = 全部放行；非空时 /v1/models 过滤 + chat 请求校验。
+	ModelAllowlist []string `json:"model_allowlist"`
+
 	Cooldown struct {
 		// hard_credit / err_threshold / err_cooldown 三个历史键已退役：
 		// 硬冷却固定为次日 04:00（CooldownUntilTomorrow4AM），连续错误语义并入熔断器。

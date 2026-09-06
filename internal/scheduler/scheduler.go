@@ -4,13 +4,34 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"workbuddy2api/internal/pool"
 	"workbuddy2api/internal/upstream"
 )
+
+// CheckinResult 单账号一轮签到的结果。
+type CheckinResult struct {
+	UID      string `json:"uid"`
+	Nickname string `json:"nickname"`
+	OK       bool   `json:"ok"`     // 签到请求本身无错误（含"今天已签到"）
+	Msg      string `json:"msg"`    // 上游返回信息 / 失败原因
+	Remain   int64  `json:"remain"` // 签到后余额
+}
+
+// CheckinReport 一轮签到（手动或定时）的汇总。
+type CheckinReport struct {
+	Time    string          `json:"time"`
+	Trigger string          `json:"trigger"` // manual | scheduled
+	Results []CheckinResult `json:"results"`
+}
 
 // Config 调度器依赖。
 type Config struct {
@@ -23,6 +44,8 @@ type Config struct {
 // Scheduler 调度器。
 type Scheduler struct {
 	cfg Config
+	mu  sync.Mutex
+	last CheckinReport // 最近一轮签到（内存 + data/checkin-state.json 落盘）
 }
 
 // New 构建。
@@ -33,7 +56,9 @@ func New(cfg Config) *Scheduler {
 	if len(cfg.KeepaliveHours) == 0 {
 		cfg.KeepaliveHours = []int{22}
 	}
-	return &Scheduler{cfg: cfg}
+	s := &Scheduler{cfg: cfg}
+	s.loadState()
+	return s
 }
 
 // nextFire 返回 now 之后最近的一个整点触发时间；hours 为本地小时（0-23）。
@@ -64,7 +89,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 		case <-timer.C:
 			h := time.Now().Hour()
 			if contains(s.cfg.CheckinHours, h) {
-				s.RunCheckinNow()
+				s.runCheckin("scheduled")
 			}
 			if contains(s.cfg.KeepaliveHours, h) {
 				s.RunKeepaliveNow()
@@ -82,9 +107,15 @@ func contains(hours []int, h int) bool {
 	return false
 }
 
-// RunCheckinNow 立即对所有账号执行签到 + 余额刷新 + 解冻。
-// 冷却中的账号也参与（签到就是为了解冻它们）；禁用的跳过。
+// RunCheckinNow 手动触发一轮签到（admin 页"立即签到"按钮）。
 func (s *Scheduler) RunCheckinNow() {
+	s.runCheckin("manual")
+}
+
+// runCheckin 对所有账号执行签到 + 余额刷新 + 解冻，并记录结果供 /admin 展示。
+// 冷却中的账号也参与（签到就是为了解冻它们）；禁用的跳过。
+func (s *Scheduler) runCheckin(trigger string) {
+	rep := CheckinReport{Time: time.Now().Format("15:04:05"), Trigger: trigger}
 	for _, st := range s.cfg.Pool.List() {
 		if st.Disabled {
 			continue
@@ -93,16 +124,66 @@ func (s *Scheduler) RunCheckinNow() {
 		if a == nil || a.RefreshToken == "" {
 			continue
 		}
+		res := CheckinResult{UID: st.UID, Nickname: st.Nickname, OK: true}
 		if err := s.cfg.Upstream.DailyCheckin(a); err != nil {
-			log.Printf("checkin %s: %v", st.UID, err)
-			// 已签到等业务错误也继续走余额查询
+			res.Msg = err.Error()
+			// 上游把"今天已签到"作为业务 400 返回：对用户而言是成功态，不算失败。
+			if strings.Contains(res.Msg, "已签到") {
+				res.Msg = "今天已签到"
+			} else {
+				res.OK = false
+				// 其他业务错误也继续走余额查询
+			}
+		} else {
+			res.Msg = "签到成功"
 		}
 		remain, err := s.cfg.Upstream.UserResource(a)
 		if err != nil {
-			log.Printf("user-resource %s: %v", st.UID, err)
-			continue
+			res.Remain = -1
+		} else {
+			res.Remain = remain
+			s.cfg.Pool.SetCredits(st.UID, remain) // 回写积分：/status 展示 + 三因子权重依赖
+			s.cfg.Pool.ReenableIfCredits(st.UID, remain)
 		}
-		s.cfg.Pool.ReenableIfCredits(st.UID, remain)
+		rep.Results = append(rep.Results, res)
+	}
+	s.mu.Lock()
+	s.last = rep
+	s.mu.Unlock()
+	s.persistState()
+}
+
+// CheckinSnapshot 供 /admin 展示：最近一轮签到 + 下次自动签到时间。
+func (s *Scheduler) CheckinSnapshot() (CheckinReport, time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.last, nextFire(time.Now(), s.cfg.CheckinHours)
+}
+
+// statePath 签到状态落盘路径（服务 cwd 相对）。
+func (s *Scheduler) statePath() string { return filepath.Join("data", "checkin-state.json") }
+
+// persistState 落盘最近签到记录（跨重启保留显示）。
+func (s *Scheduler) persistState() {
+	s.mu.Lock()
+	raw, err := json.Marshal(s.last)
+	s.mu.Unlock()
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(s.statePath()), 0o755)
+	_ = os.WriteFile(s.statePath(), raw, 0o600)
+}
+
+// loadState 启动时恢复最近签到记录。
+func (s *Scheduler) loadState() {
+	raw, err := os.ReadFile(s.statePath())
+	if err != nil {
+		return
+	}
+	var rep CheckinReport
+	if json.Unmarshal(raw, &rep) == nil && len(rep.Results) > 0 {
+		s.last = rep
 	}
 }
 

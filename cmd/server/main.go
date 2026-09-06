@@ -99,6 +99,12 @@ func main() {
 		StickyCount:  sessCount,
 		RedisMode:    redisMode,
 		SoftCooldown: cfg.SoftRateDur,
+		Allowlist:    cfg.ModelAllowlist,
+		Admin: server.AdminExtras{
+			Scheduler:  sch,
+			ConfigPath: *cfgPath,
+			StartedAt:  time.Now(),
+		},
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -27,6 +27,8 @@ type chatStat struct {
 	uid    string // 完整 uid，展示时只取前 8 位
 	ttfb   time.Duration
 	toks   int // <0 表示 usage 缺失 → 显示 "-"
+	inToks int // 输入 tokens，<0 表示 usage 缺失
+	credit float64 // 本次实扣积分（usage.credit），<0 表示缺失
 	status int
 
 	logged bool
@@ -38,16 +40,31 @@ func newChatStat(now time.Time, body []byte, stream bool) *chatStat {
 	if stream {
 		mode = "stream"
 	}
-	return &chatStat{start: now, model: parseModelFromBody(body), mode: mode, toks: -1}
+	return &chatStat{start: now, model: parseModelFromBody(body), mode: mode, toks: -1, inToks: -1, credit: -1}
 }
 
-// done 幂等落一行表格日志。
+// done 幂等落一行表格日志，并记入 /admin 请求日志环形缓冲。
 func (s *chatStat) done() {
 	if s.logged {
 		return
 	}
 	s.logged = true
-	logChatRow(s.ttfb, time.Since(s.start), s.model, s.mode, s.uid, s.status, s.toks)
+	seq := chatSeq.Add(1)
+	total := time.Since(s.start)
+	logChatRow(seq, s.ttfb, total, s.model, s.mode, s.uid, s.status, s.toks)
+	recordRequest(RequestEntry{
+		Seq:     seq,
+		Time:    time.Now().Format("15:04:05"),
+		Model:   s.model,
+		Mode:    s.mode,
+		Status:  s.status,
+		UID:     uidPrefix(s.uid),
+		TTFBMs:  ttfbOrMinusOne(s.ttfb),
+		InToks:  s.inToks,
+		OutToks: s.toks,
+		Credit:  s.credit,
+		TotalMs: total.Milliseconds(),
+	})
 }
 
 // chatStatsReader 在流式透传时抓取 SSE 末帧的 usage.completion_tokens 精确值，
@@ -60,12 +77,14 @@ type chatStatsReader struct {
 	seen     bool // 已见过首个 data 帧（TTFB 只记一次）
 	hasUsage bool // 末帧是否带 usage
 	tokens   int
+	inToks   int     // 末帧 usage.prompt_tokens
+	credit   float64 // 末帧 usage.credit，<0 = 缺失
 	pend     []byte // 已读未返回的行缓存
 }
 
 // newChatStatsReaderSince 以 since 为 TTFB 计时起点（通常是请求进入 handler 的时刻）。
 func newChatStatsReaderSince(r io.Reader, since time.Time) *chatStatsReader {
-	return &chatStatsReader{br: bufio.NewReaderSize(r, 64*1024), start: since}
+	return &chatStatsReader{br: bufio.NewReaderSize(r, 64*1024), start: since, credit: -1}
 }
 
 // TTFB 返回首个 data 帧到达耗时；无帧时为 0。
@@ -73,6 +92,12 @@ func (s *chatStatsReader) TTFB() time.Duration { return s.ttfb }
 
 // Tokens 返回末帧 usage.completion_tokens 与是否缺失；无 usage 时 ok=false。
 func (s *chatStatsReader) Tokens() (int, bool) { return s.tokens, s.hasUsage }
+
+// InputTokens 返回末帧 usage.prompt_tokens；无 usage 时 -1。
+func (s *chatStatsReader) InputTokens() int { return s.inToks }
+
+// Credit 返回末帧 usage.credit（实扣积分）；无 usage 时 -1。
+func (s *chatStatsReader) Credit() float64 { return s.credit }
 
 // parseSSELine 解析一行 "data: {...}"：首帧记 TTFB，含 usage 时采信精确 completion_tokens。
 func (s *chatStatsReader) parseSSELine(line string) {
@@ -90,7 +115,9 @@ func (s *chatStatsReader) parseSSELine(line string) {
 	}
 	var chunk struct {
 		Usage *struct {
-			CompletionTokens int `json:"completion_tokens"`
+			CompletionTokens int     `json:"completion_tokens"`
+			PromptTokens     int     `json:"prompt_tokens"`
+			Credit           float64 `json:"credit"`
 		} `json:"usage"`
 	}
 	if json.Unmarshal([]byte(payload), &chunk) != nil || chunk.Usage == nil {
@@ -98,6 +125,10 @@ func (s *chatStatsReader) parseSSELine(line string) {
 	}
 	s.hasUsage = true
 	s.tokens = chunk.Usage.CompletionTokens
+	s.inToks = chunk.Usage.PromptTokens
+	if chunk.Usage.Credit > 0 {
+		s.credit = chunk.Usage.Credit
+	}
 }
 
 // Read 返回原始数据，同时解析统计 TTFB/token。
@@ -155,11 +186,10 @@ func uidPrefix(uid string) string {
 
 // logChatRow 打印一行请求级表格日志（直接输出 stdout，无 log 时间戳前缀）。
 // toks<0 表示 usage 缺失，显示 "-"。
-func logChatRow(ttfb, total time.Duration, model, mode, uid string, status int, toks int) {
+func logChatRow(seq int64, ttfb, total time.Duration, model, mode, uid string, status int, toks int) {
 	if !chatLogEnabled {
 		return
 	}
-	seq := chatSeq.Add(1)
 	if len(model) > 11 {
 		model = model[:11]
 	}
@@ -189,4 +219,38 @@ func logChatRow(ttfb, total time.Duration, model, mode, uid string, status int, 
 		tokpsField,
 		total.Seconds(),
 	)
+}
+
+// ttfbOrMinusOne TTFB 为 0（无帧）时返回 -1，便于 JSON 里区分 "无" 与 0ms。
+func ttfbOrMinusOne(ttfb time.Duration) int64 {
+	if ttfb <= 0 {
+		return -1
+	}
+	return ttfb.Milliseconds()
+}
+
+// syncInputTokens 从 Aggregate 响应提取 usage.prompt_tokens；缺失返回 -1。
+func syncInputTokens(resp map[string]any) int {
+	u, ok := resp["usage"].(map[string]any)
+	if !ok {
+		return -1
+	}
+	v, ok := u["prompt_tokens"].(float64)
+	if !ok {
+		return -1
+	}
+	return int(v)
+}
+
+// syncCredit 从 Aggregate 响应提取 usage.credit（本次实扣积分）；缺失返回 -1。
+func syncCredit(resp map[string]any) float64 {
+	u, ok := resp["usage"].(map[string]any)
+	if !ok {
+		return -1
+	}
+	v, ok := u["credit"].(float64)
+	if !ok {
+		return -1
+	}
+	return v
 }

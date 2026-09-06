@@ -1,6 +1,21 @@
-# WorkBuddy2API
+# WorkBuddy2API（本地维护版）
 
 > WorkBuddy CN（CodeBuddy / copilot.tencent.com）的 OpenAI 兼容反向代理，支持 OAuth 登录、多账号轮转、工具调用与流式响应。
+
+## 本地部署卡（2026-09-06）
+
+| 项 | 值 |
+|---|---|
+| 上游来源 | Sliverkiss/workbuddy2api（Go，本地补丁维护，改动见 CHANGELOG.md） |
+| 服务地址 | `http://127.0.0.1:8091/v1`（OpenAI Chat Completions 兼容，支持 tools） |
+| 鉴权 | `<REDACTED-API-KEY>` |
+| 控制台 | `http://127.0.0.1:8091/admin`（概览/白名单/签到/请求日志） |
+| 启停 | `start-workbuddy.cmd` / `stop-workbuddy.cmd`（无窗口，watchdog 守护） |
+| 登录 | `login-workbuddy.ps1`（Windows 原生 OAuth，替代上游 login.sh） |
+| 模型 | GLM / DeepSeek / Kimi / MiniMax 等，白名单在 `/admin` 勾选管理 |
+| 积分 | 约 699/700，自动签到 09:00 / 21:00 |
+| 工具调用 | ✅ 完整支持（本机执行，agent 后端可用） |
+| 已知问题 | 详见 CHANGELOG.md（v1-v3：看门狗误杀修复、白名单、TTFB/耗时列） |
 
 ## 功能特性
 
@@ -9,10 +24,10 @@
 - 🛠 **工具调用** — 完整支持 OpenAI tools/tool_choice，流式 `tool_calls` 按 index 合并
 - 📡 **流式 + 非流式** — 上游 SSE 透传；非流式本地聚合（上游拒绝非流式请求）
 - ⏰ **定时签到** — 每日 09:00 / 21:00 自动签到 + 积分查询，积分耗尽账号次日 04:00 自动恢复
-- 📊 **积分监控** — `credit.sh` 一键查询全部账号剩余/总量/百分比
-- 🔑 **登录工具** — `login.sh` 交互式登录，落盘即生效
+- 📊 **积分监控** — `/admin` 控制台一键查询全部账号剩余/总量/百分比
+- 🔑 **登录工具** — `login-workbuddy.ps1` 交互式登录（Windows 原生），落盘即生效
 - 🏗 **Docker 部署** — 一键 `docker compose up`，healthcheck 常驻
-- 📈 **请求级日志** — 每个 `/v1/chat/completions` 请求打表格日志（seq/TTFB/uid/tokens/latency）
+- 📈 **请求级日志** — `/admin` 请求记录表（seq/模型/首字/耗时/uid/tokens/积分）+ 500 条环形持久化
 - 🏥 **健康检查** — `/healthz` 无健康账号时返回 503，可接负载均衡器
 - 📉 **状态汇总** — `/status` 返回 total/healthy/cooling/disabled 计数 + 每账号完整画像
 
@@ -170,14 +185,16 @@ Disabled ←────┘ (session 死亡，永久)
 - `tok`：输出 token 数（从上游 usage.completion_tokens 精确读取，非估算）
 - `uid`：账号 UID 前 8 位
 
-## 工具脚本
+## 工具脚本（Windows 本地）
 
 | 脚本 | 用途 |
 |---|---|
-| `./login.sh` | OAuth 登录，落盘 auth 文件 |
-| `./credit.sh` | 积分日报（美化输出） |
-| `./credit.sh -json` | 积分原始 JSON |
-| `./signin.sh` | 批量签到（遍历 auths/ 下所有账号） |
+| `start-workbuddy.cmd` | 启动（watchdog 守护，无窗口） |
+| `stop-workbuddy.cmd` | 停止（watchdog + proxy 双杀） |
+| `login-workbuddy.ps1` | OAuth 登录，落盘 auths/（替代上游 login.sh，Windows 原生） |
+| `/admin` 控制台 | 积分查询 / 批量签到 / 白名单 / 请求日志（已内置，替代 signin.sh、credit.sh） |
+
+> 上游自带的 `login.sh` / `signin.sh` / `credit.sh` 为 bash 脚本，Windows 本地部署已移除，功能由上表覆盖。
 
 ## API 端点
 
