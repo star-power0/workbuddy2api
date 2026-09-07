@@ -512,11 +512,27 @@ func (p *Pool) pick(tried map[string]bool) *auth.Auth {
 	var e *entry
 	if len(eligible) == 0 {
 		// top5 全部刚被用过：LRU 兜底，维持发散且不 starve 任一候选。
-		e = cands[0]
+		// 注意：cands[0] 只是权重/uid 序的第一个，未必是最旧的——并发爆发下
+		// 各账号 lastUsed 同刻被置位、权重不分伯仲，直接取 cands[0] 会固定
+		// 收敛到 uid 最小的账号，退化为雪崩。先求全局最旧；存在并列最旧
+		// （同刻被用过）时改走加权随机打散。
+		oldest := cands[0]
 		for _, c := range cands[1:] {
-			if c.lastUsed.Before(e.lastUsed) {
-				e = c
+			if c.lastUsed.Before(oldest.lastUsed) {
+				oldest = c
 			}
+		}
+		tiedOldest := false
+		for _, c := range cands {
+			if c != oldest && !c.lastUsed.After(oldest.lastUsed) {
+				tiedOldest = true
+				break
+			}
+		}
+		if tiedOldest {
+			e = p.pickWeighted(cands)
+		} else {
+			e = oldest
 		}
 	} else {
 		e = p.pickWeighted(eligible) // eligible 保序 = top5 降序子集

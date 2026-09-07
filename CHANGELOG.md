@@ -1,5 +1,20 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-09-07 · v9：pool 防雪崩兜底修复（并列最旧 → 随机打散）
+
+### 缺陷
+- `pool.pick()` 的 LRU 兜底在并发爆发（top5 账号 `lastUsed` 同一瞬间被置位、权重不分伯仲）时，
+  固定收敛到按 (权重, uid) 排序的队首账号，全部高并发请求扎堆单号 —— 恰好违背防雪崩设计意图。
+  `TestPickAntiThunderingHerd` 稳定失败（100 并发中 82 次命中同一账号，连跑多次必现）。
+
+### 修复（internal/pool/pool.go）
+- LRU 兜底先求全局最旧账号；存在「并列最旧」（同刻被用过，`lastUsed` 不严格更旧）时
+  改走加权随机打散，不再固定选排序首位。
+
+### 验证
+- `TestPickAntiThunderingHerd` / `TestPickLRUFallbackWhenTopAllRecentlyUsed` 各连跑 10 次全绿；
+  `go test ./...` 全量通过；`go build` / `go vet` 干净。
+
 ## 2026-09-06 · v3 白名单 + 积分/首字/签到可见 + 看门狗误杀修复
 
 ### 维护者需求落地
