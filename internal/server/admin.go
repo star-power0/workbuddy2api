@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,7 @@ func (h *Handler) registerAdmin(ext AdminExtras) {
 	h.mux.HandleFunc("GET /admin/api/requests", h.adminRequests)
 	h.mux.HandleFunc("POST /admin/api/checkin", h.withAuth(h.adminCheckin))
 	h.mux.HandleFunc("POST /admin/api/restart", h.withAuth(h.adminRestart))
+	h.mux.HandleFunc("POST /admin/api/stop", h.withAuth(h.adminStop))
 	h.mux.HandleFunc("POST /admin/api/key", h.withAuth(h.adminSetKey))
 	h.mux.HandleFunc("POST /admin/api/models", h.withAuth(h.adminSetModels))
 }
@@ -126,6 +128,27 @@ func (h *Handler) adminRestart(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(300 * time.Millisecond)
 		os.Exit(0)
 	}()
+}
+
+// adminStop 停止服务：执行 stop-helper.ps1（杀 watchdog 与自身进程）。
+// 与重启不同：停止后不会自动拉起，需手动运行 start-workbuddy.cmd。
+// 脚本路径默认相对 cwd，可用 WB2A_STOP_SCRIPT 覆盖。
+func (h *Handler) adminStop(w http.ResponseWriter, r *http.Request) {
+	script := os.Getenv("WB2A_STOP_SCRIPT")
+	if script == "" {
+		script = "stop-helper.ps1"
+	}
+	if _, err := os.Stat(script); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "msg": "stop script not found: " + script})
+		return
+	}
+	// 延迟启动脚本，确保响应先回到浏览器；脚本随后杀掉 watchdog 与本进程。
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script)
+		_ = cmd.Start()
+	}()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "msg": "stopping via " + script + " (restart with start-workbuddy.cmd)"})
 }
 
 // adminSetKey 修改 config.json 的 api_key（JSON 逐字段回写，保留其他配置）。

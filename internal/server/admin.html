@@ -74,6 +74,7 @@ td{padding:7px 10px;border-top:1px solid var(--line);font-family:Consolas,monosp
   <div class="row">
     <button class="btn primary" onclick="doCheckin()">立即签到</button>
     <button class="btn danger" onclick="doRestart()">重启服务</button>
+    <button class="btn danger" onclick="doStop()">停止服务</button>
     <button class="btn" onclick="loadAll()">刷新</button>
     <select class="btn" id="limitSel" onchange="loadRequests()">
       <option value="10">显示 10 条</option>
@@ -170,6 +171,7 @@ function toggleKeyEdit(){
 }
 async function doCheckin(){const d=await api('/admin/api/checkin',{method:'POST'});toast(d.ok?'签到已触发，几秒后自动刷新':d.msg);setTimeout(loadAll,4000)}
 async function doRestart(){if(!confirm('重启服务？（看门狗会自动拉起，约 5 秒）'))return;await api('/admin/api/restart',{method:'POST'});toast('重启中…');setTimeout(()=>location.reload(),6000)}
+async function doStop(){if(!confirm('确定要停止服务吗？\n停止后需手动运行 start-workbuddy.cmd 重新启动。'))return;const d=await api('/admin/api/stop',{method:'POST'});toast(d.ok?'停止中…服务即将关闭（用 start-workbuddy.cmd 恢复）':d.msg)}
 function loadAll(){loadOverview();loadRequests()}
 if(!key){const inp=document.getElementById('newkey');inp.style.display='inline-block';document.getElementById('keybtn').textContent='保存'}
 loadAll();setInterval(loadAll,5000);

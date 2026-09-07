@@ -1,5 +1,17 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-09-07 · v10：/admin 页新增「停止服务」按钮
+
+### 新功能
+- **POST /admin/api/stop**：执行 `stop-helper.ps1`（杀 watchdog + workbuddy-proxy 自身进程）。
+  与「重启服务」互补——停止后不会自动拉起，需手动运行 `start-workbuddy.cmd`。
+- /admin 操作区「重启服务」旁新增「停止服务」danger 按钮（同款样式），点击先 `confirm`
+  确认再调用；脚本路径默认相对 cwd 的 `stop-helper.ps1`，可用 `WB2A_STOP_SCRIPT` 覆盖。
+
+### 验证
+- 新增 `TestAdminStopMissingScript`（脚本缺失 → 500 且不执行，安全路径）；server 套件全绿
+- `/admin` 页面浏览器实测：按钮与「重启服务」同款 danger 样式，渲染正常
+
 ## 2026-09-07 · v9：pool 防雪崩兜底修复（并列最旧 → 随机打散）
 
 ### 缺陷
