@@ -62,13 +62,15 @@ func (h *Handler) adminOverview(w http.ResponseWriter, r *http.Request) {
 	total, healthy, cooling, disabled, inFlightFull := h.cfg.Pool.CountsDetailed()
 	accounts := h.cfg.Pool.List()
 	all := h.modelList()
-	filtered := filterModels(all, h.cfg.Allowlist)
+	filtered := filterModels(all, parseAllowlist(h.cfg.Allowlist))
+	adminAll := h.adminRegionModels() // 两区原始表（不去重），供白名单分区展示
 	uptime := time.Duration(0)
 	if !adminExt.StartedAt.IsZero() {
 		uptime = time.Since(adminExt.StartedAt)
 	}
 	resp := map[string]any{
 		"api_key":        h.cfg.APIKey,
+		"region_keys":    map[string]string{"cn": h.cfg.RegionKeys.CN, "global": h.cfg.RegionKeys.Global},
 		"accounts":       accounts,
 		"total":          total,
 		"healthy":        healthy,
@@ -76,7 +78,8 @@ func (h *Handler) adminOverview(w http.ResponseWriter, r *http.Request) {
 		"disabled":       disabled,
 		"in_flight_full": inFlightFull,
 		"models":         len(filtered),
-		"all_models":     modelIDs(all),
+		"all_models":     modelIDsWithRegion(adminAll),
+		"regions":        h.regionCounts(),
 		"allowlist":      h.cfg.Allowlist,
 		"uptime_seconds": int64(uptime.Seconds()),
 		"has_scheduler":  adminExt.Scheduler != nil,
@@ -96,6 +99,30 @@ func modelIDs(list []map[string]any) []string {
 		if id, ok := m["id"].(string); ok {
 			out = append(out, id)
 		}
+	}
+	return out
+}
+
+// modelIDsWithRegion 提取 {id, region} 对象列表（供页面勾选白名单时标注所属区）。
+// 跨区同名模型不去重：两区各出一条（与官方客户端目录一致），白名单按 id 共享开关。
+func modelIDsWithRegion(list []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(list))
+	for _, m := range list {
+		id, ok := m["id"].(string)
+		if !ok {
+			continue
+		}
+		out = append(out, map[string]any{"id": id, "region": m["region"]})
+	}
+	return out
+}
+
+// regionCounts 双区健康计数（供 admin 概览卡片）。
+func (h *Handler) regionCounts() map[string]map[string]int {
+	out := map[string]map[string]int{}
+	for _, rg := range []string{"cn", "global"} {
+		total, healthy := h.cfg.Pool.CountsByRegion(rg)
+		out[rg] = map[string]int{"total": total, "healthy": healthy}
 	}
 	return out
 }

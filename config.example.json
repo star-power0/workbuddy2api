@@ -3,7 +3,7 @@
   "api_key": "your-api-key-here",
   "auth_dir": "./auths",
   "state_file": "./data/state.json",
-  "region": "cn",
+  "region": "all",
   "cooldown": {
     "soft_rate": "60s"
   },

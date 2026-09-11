@@ -1,5 +1,123 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-09-12 · v12.1：国际站首条 system 自动兜底（修复 DSH 503）
+
+### 缺陷
+- 维护者 DSH 走 intl key + deepseek-v4.1-flash 发"你好"（首条 user）→ 上游 400
+  code=11128 "first message is not system prompt" → intl 区单账号轮换耗尽 → 503。
+  国际站强制 messages 首条为 system（v11 实测已知），客户端不带 system 就必挂。
+
+### 修复
+- `internal/upstream/client.go`：`ensureLeadingSystem`——发给 global 账号前，
+  首条非 system（user/developer 等）或缺/空 messages 自动补 `You are a helpful assistant.`；
+  已是 system 或异常 payload 原样透传。客户端零改造。
+- 新增 `TestEnsureLeadingSystem`（user-first/ system-first/ 缺/空/坏 JSON 五分支）。
+
+### 验证
+- 复现场景全部转 200：INTL key + user-first"你好"、主 key + user-first（自动路由）、
+  CN key 回归不受影响。go test 全绿。
+
+## 2026-09-12 · v12：分区 API Key 额度隔离（A 方案落地）
+
+### 需求
+- 维护者指出：两区根本不是一个账号的额度（CN 0.014 CNY/credit vs INTL 0.03 USD/credit），
+  单 key 自动路由无法表达"我要打哪个区的额度"。落地分区 key 隔离。
+
+### 设计
+- **三把 key**：主 key（`api_key`，自动路由，语义不变）+ `region_keys.cn`（强制国内池）+
+  `region_keys.global`（强制国际池）。三 key 互异校验（normalize 防呆）。
+- **chat**：key 区域 > 模型自动路由（key 说了算）；CN key 打国际专属模型 → 503 区内无号（不跨区泄漏）。
+- **/v1/models**：分区 key 只见对应区目录；主 key 见两区并集（去重）。
+- **白名单升级 `id@region`**：admin 两区独立开关——CN 块存 `model@cn`、INTL 块存 `model@global`，
+  各管各的额度；裸 id（旧条目，向后兼容）= 两区生效。chat 门禁按 (model, key区域) 校验。
+- **/admin all_models** 改用两区原始表（不去重），INTL 块与官方客户端目录一致（含跨区模型）。
+
+### 改动
+- `cmd/server/config.go`：`region_keys` 字段 + env（WB2A_CN_KEY/WB2A_INTL_KEY）+ 互异校验。
+- `internal/server/handler.go`：`RegionKeys`（main/cn/global）+ withAuth 解析区域入 ctx；
+  chat/models 白名单均按 (id, region) 判定（`parseAllowlist`/`allowlistedFor`）；
+  models 按分区 key 过滤目录；NewHandler 归一化 Main 缺省取 APIKey（兼容零值 Config）。
+- `internal/server/admin.go/.html`：all_models 两区不去重；白名单分区开关（@cn/@global 存储）；
+  API Key 区展示三把 key（主 key 复制/修改 + CN/INTL 分区 key 复制）。
+- `cmd/server/main.go`：注入 RegionKeys。
+- `config.json`：生成 `sk-wb-cn-…` / `sk-wb-intl-…` 两把分区 key。
+
+### 验证（双 key 实测）
+- CN key 只见 6 个国内白名单模型；INTL key 只见 9 个国际白名单模型；bogus key 401。
+- INTL key + gpt-5.5 → intl 账号（uid <uid>）200 "INTL-KEY-OK"；
+  CN key + glm-5.3-flash → cn 账号（uid <uid>）200 "正常"；
+  CN key + gpt-5.5 → 503 no_healthy_account（区内无号，**未跨区泄漏**，请求日志确认）。
+- go build / vet / test 全绿（新增 TestRegionKeyAuth、TestAllowlistRegionScoping）。
+- 已知：gpt-6-astra 供应商侧持续限流（code=11134，上游 500），与网关无关。
+
+## 2026-09-12 · v11：海外版（workbuddy.ai 国际站）接入，双区混跑
+
+### 需求
+- 维护者要求把海外版 WorkBuddy（workbuddy.ai）账号加入现有账号池。参考 maiphucgiang/codebuddy2api
+  （Python）逆向确认国际站协议同构性后落地。
+
+### 核心结论（参考实现逆向 + 本机实测修正）
+- 国际站 OAuth 与国内完全同构：`{host}/v2/plugin/auth/state?platform=workbuddy` → 浏览器扫码 →
+  轮询 `/v2/plugin/auth/token`，仅 host（www.workbuddy.ai）与 platform 参数不同。✅ 实测通过
+- **chat 上游域名（实测修正，推翻参考实现口径）**：intl token 打 `copilot.tencent.com/v2/chat/completions`
+  一律 401（APISIX 层拒绝，非业务错误）；打 `workbuddy.ai/v2/chat/completions` 正常出流。
+  `ChatBaseGlobal` 最终定为 `https://www.workbuddy.ai`（与本项目最初预埋一致）。
+  另：国际站 chat 强制要求首条消息为 system（code=11128 "first message is not system prompt"），
+  本项目照传客户端消息，由调用方保证（agent 客户端均带 system）。
+- **模型表端点按区分支（实测）**：国内 `/console/enterprises/personal/models`（CN token 双域 200，
+  含 supportedEfforts 供 effort 降级）；国际站该端点不存在（APISIX 500），走 `/v3/config`
+  （需 CLI 形 UA，无 UA 报 code=12403；无 supportedEfforts → 国际模型 effort 透传）。
+- **国际站 /v3/config 目录随 UA 变化（实测）**：`WorkBuddy/5.5.2`（桌面客户端视角，21 个模型，
+  含 gpt-6-astra / hy4-preview-f / hy3，与官方客户端模型下拉一致）；CLI UA 返回 35 个 CLI 视角
+  （多 minimax-m3 等，无 astra）。最终取桌面视角对齐官方客户端；INTL 拉取带
+  `x-client-platform: workbuddy`。跨区同名模型（hy4-preview/hy3/glm-5.3 等）合并去重归 CN 展示，
+  路由按"两区都有 → 任意区"处理。
+- billing/签到/积分打各自站点域名，两站积分体系完全隔离（国内 0.014 CNY/credit，国际 0.03 USD/credit）；
+  国内 token 打 .ai 域名一律 401。国际站每日签到活动未开放（实测 msg=签到活动未开启或已过期，不影响账号）。
+
+### 改动清单
+- `cmd/login/main.go`：登录工具站点化（`-site cn|intl`），state 落盘记录 site 防 url/poll 传参不一致；
+  intl token 缺 domain 时自动补 `www.workbuddy.ai`（region 判定依赖）。
+- `login-workbuddy.ps1`：`-Site intl` 参数；签到按站点域名。
+- `internal/auth/auth.go`：`LoadDir` 支持 `region=all` 双区混收；`Parse` 对 `expiresAt>1e12`
+  自动按毫秒归一化（兼容外部工具落盘格式）。
+- `cmd/server/config.go`：region 校验接受 `all`。
+- `internal/upstream/client.go`：`ChatBaseGlobal` 经两轮实测最终定为 `https://www.workbuddy.ai`
+  （先按参考实现改 copilot，实测 401 后回改）；`FetchModels` 按区分支端点（CN console / INTL v3/config）；
+  `ModelInfo` 增 `Region` 标注字段。
+- `internal/pool/pool.go`：`PickForRegion`（含全冷却兜底的 region 过滤）、`CountsByRegion`；
+  `Status` 透出 `region`。
+- `internal/server/handler.go`：模型缓存按区拆分（cn/intl 各 1h TTL + 独立负缓存）；
+  `/v1/models` 两区并集去重；chat 按模型所属区选号（国际专属模型只落国际池，
+  两区共有/未知模型走全池）；会话粘性跨区自动解绑重绑。
+- `internal/server/admin.go/.html`：概览加「CN / INTL 健康」卡片；账号徽章 CN/INTL；
+  白名单拆「CN 国内区 / INTL 国际区」两块分区展示（维护者要求）。
+- `config.json` / `config.example.json`：`region: "all"`。
+
+### 顺带修复（既有 bug）
+- `nextDay4AM`：00:00-04:00 之间会把"最近未来 04:00"错算成次日（25-28h），违反"≤24h"契约，
+  且与 `TestNextDay4AMBoundaries` 边界用例互相矛盾（两个测试不可能同时成立）。
+  语义改为「最近的未来 04:00」（0-4 点余额耗尽号不必冻结到后天，签到 09:00 反正会提前复活），
+  边界用例同步修正。
+
+### 风险与预案（实测后已消除/内置）
+- ~~intl chat 域名以参考实现实测为准（copilot.tencent.com）~~ → 实测推翻：intl token 打 copilot 401，
+  已定 `workbuddy.ai`（凭据 401 属 APISIX 层，与"session 死亡"业务 401 不混淆——后者 body 含 12153 文案，
+  不会误禁账号；实测本轮 401 只触发轮换不触发 Disable，符合预期）。
+- intl 登录 platform=`workbuddy` 实测有效。
+- 国际站每日签到未开放：登录/定时签到收到"签到活动未开启或已过期"按普通失败记录，不影响账号健康。
+
+### 验证（全链路实测通过）
+- `go build ./...` / `go vet ./...` 干净；`go test ./...` 全部 ok（auth/pool/scheduler/server/upstream）。
+- OAuth：intl 授权链接签发成功（platform=workbuddy），维护者扫码登录 star-power0 落盘，
+  domain=www.workbuddy.ai，region 判定 global 正确。
+- 服务重启后 regions: cn=1/1, global=1/1；模型表两区合并（CN 15 + INTL 17 个 cli 模型）。
+- chat 实测：gpt-5.5（intl，非流式 + 流式均 200，输出 "OK-INTL"/"STREAM-OK"，credit 0.09/次）；
+  hy4-preview-f（intl 免费模型）200；glm-5.3-flash（cn）回归正常。
+  gpt-6-astra 直连上游偶发 200、经代理时遇 provider 侧限流（code=11134 rate_limit_exceeded，
+  上游 500）——旗舰新模型供应商容量问题，非网关问题，重试或换模型即可。
+- 白名单门禁对 intl 模型同样生效（未加白时 403 model_not_allowed）。
+
 ## 2026-09-07 · v10：/admin 页新增「停止服务」按钮
 
 ### 新功能

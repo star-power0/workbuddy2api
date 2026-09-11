@@ -1,20 +1,30 @@
-# login-workbuddy.ps1 — WorkBuddy CN OAuth login (Windows native, replaces login.sh)
+# login-workbuddy.ps1 — WorkBuddy OAuth login (Windows native, replaces login.sh)
 # Flow: wb-login url -> browser auth -> wb-login poll -> checkin -> save auths/workbuddy-<uid>.json
 # Auth file format matches internal/auth nested form:
 #   {"account":{"uid","enterpriseId","nickname"},"auth":{"accessToken","refreshToken","expiresAt","domain"}}
+# Usage: .\login-workbuddy.ps1              # 国内站 codebuddy.cn（默认）
+#        .\login-workbuddy.ps1 -Site intl   # 海外站 workbuddy.ai
+param(
+    [ValidateSet('cn', 'intl')]
+    [string]$Site = 'cn'
+)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+
+# Per-site endpoints: wb-login.exe reads -site itself; checkin hits the account's own billing domain.
+$billingBase = if ($Site -eq 'intl') { 'https://www.workbuddy.ai' } else { 'https://www.codebuddy.cn' }
+$siteTitle   = if ($Site -eq 'intl') { 'WorkBuddy INTL（workbuddy.ai）' } else { 'WorkBuddy CN（codebuddy.cn）' }
 
 # Go login tool writes state to /tmp/ which resolves to <current-drive>:\tmp — ensure it exists
 New-Item -ItemType Directory -Force -Path 'A:\tmp' | Out-Null
 New-Item -ItemType Directory -Force -Path '.\auths' | Out-Null
 
 Write-Host '============================================================'
-Write-Host '  WorkBuddy OAuth 登录'
+Write-Host "  $siteTitle OAuth 登录"
 Write-Host '============================================================'
 Write-Host ''
 
-$authUrl = & .\wb-login.exe url
+$authUrl = & .\wb-login.exe url -site $Site
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($authUrl)) {
     Write-Host '获取授权链接失败（wb-login url）' -ForegroundColor Red
     exit 1
@@ -34,7 +44,7 @@ Read-Host '完成登录后按回车继续（未登录请先去浏览器完成）
 
 Write-Host ''
 Write-Host '正在获取 token...'
-$raw = & .\wb-login.exe poll 2>&1
+$raw = & .\wb-login.exe poll -site $Site 2>&1
 if ($LASTEXITCODE -ne 0) {
     Write-Host ''
     Write-Host "获取 token 失败：$raw" -ForegroundColor Red
@@ -56,9 +66,12 @@ if ([string]::IsNullOrEmpty($uid)) {
     exit 1
 }
 
+# intl token 若未带 domain，补齐站点域名（服务端 auth.Region 靠 domain 判区）
+if (-not $domain -and $Site -eq 'intl') { $domain = 'www.workbuddy.ai' }
+
 $expiresAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + $expiresIn
 
-# --- daily checkin (idempotent, same endpoint as login.sh) ---
+# --- daily checkin (idempotent; per-site billing domain) ---
 Write-Host ''
 try {
     $headers = @{
@@ -69,7 +82,7 @@ try {
     }
     if ($entId) { $headers['X-Enterprise-Id'] = $entId; $headers['X-Tenant-Id'] = $entId }
     if ($domain) { $headers['X-Domain'] = $domain }
-    $resp = Invoke-RestMethod -Uri 'https://www.codebuddy.cn/v2/billing/meter/daily-checkin' `
+    $resp = Invoke-RestMethod -Uri "$billingBase/v2/billing/meter/daily-checkin" `
         -Method Post -Body '{}' -Headers $headers -TimeoutSec 15
     if ($resp.code -eq 0) { Write-Host "签到: 成功 $($resp.data | ConvertTo-Json -Compress)" }
     else { Write-Host "签到: $($resp.msg)" }
@@ -90,7 +103,7 @@ Write-Host "已保存（$action）: $authFile"
 
 Write-Host ''
 Write-Host '============================================================'
-Write-Host '  登录完成！'
+Write-Host "  登录完成！（$siteTitle）"
 Write-Host "  UID: $uid"
 Write-Host "  Nickname: $(if ($nick) { $nick } else { '（未获取到）' })"
 Write-Host "  Token: $($token.Substring(0, [Math]::Min(30, $token.Length)))..."

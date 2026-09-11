@@ -2,8 +2,57 @@ package upstream
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
+
+// TestEnsureLeadingSystem 国际站首条 system 兜底：user-first 注入、system-first 透传、
+// 缺/空 messages 注入、非 JSON 原样返回。
+func TestEnsureLeadingSystem(t *testing.T) {
+	// user-first → 注入 system 到首位
+	out := ensureLeadingSystem([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	var obj struct {
+		Messages []struct {
+			Role string `json:"role"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(out, &obj); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(obj.Messages) != 2 || !strings.EqualFold(obj.Messages[0].Role, "system") || obj.Messages[1].Role != "user" {
+		t.Errorf("user-first not fixed: %s", out)
+	}
+
+	// system-first → 原样透传
+	src := []byte(`{"model":"m","messages":[{"role":"system","content":"You are helpful."},{"role":"user","content":"hi"}]}`)
+	if got := ensureLeadingSystem(src); string(got) != string(src) {
+		t.Errorf("system-first modified: %s", got)
+	}
+
+	// 缺 messages → 注入
+	out = ensureLeadingSystem([]byte(`{"model":"m"}`))
+	if err := json.Unmarshal(out, &obj); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(obj.Messages) != 1 || !strings.EqualFold(obj.Messages[0].Role, "system") {
+		t.Errorf("missing messages not fixed: %s", out)
+	}
+
+	// 空 messages → 注入
+	out = ensureLeadingSystem([]byte(`{"model":"m","messages":[]}`))
+	if err := json.Unmarshal(out, &obj); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(obj.Messages) != 1 || !strings.EqualFold(obj.Messages[0].Role, "system") {
+		t.Errorf("empty messages not fixed: %s", out)
+	}
+
+	// 非 JSON → 原样返回
+	bad := []byte(`not-json`)
+	if got := ensureLeadingSystem(bad); string(got) != string(bad) {
+		t.Errorf("bad json modified: %s", got)
+	}
+}
 
 func TestPrepareBodyOptWithEfforts(t *testing.T) {
 	efforts := map[string][]string{

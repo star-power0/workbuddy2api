@@ -468,11 +468,9 @@ func TestModelsEndpoint(t *testing.T) {
 }
 
 func TestModelsDynamic(t *testing.T) {
-	// 清缓存
+	// 清缓存（cn 区入口；区域拆分后测试账号均为 CN）
 	dynamicModelsCache.Lock()
-	dynamicModelsCache.ids = nil
-	dynamicModelsCache.fetched = time.Time{}
-	dynamicModelsCache.lastFail = time.Time{}
+	dynamicModelsCache.cn = dynamicModelsEntry{}
 	dynamicModelsCache.Unlock()
 
 	// 假上游返回动态模型（含 agents + maxInputTokens/maxOutputTokens）
@@ -523,7 +521,7 @@ func TestModelsDynamic(t *testing.T) {
 
 	// 第二次调用走缓存（把上游关掉也成功）
 	dynamicModelsCache.RLock()
-	cached := len(dynamicModelsCache.ids)
+	cached := len(dynamicModelsCache.cn.ids)
 	dynamicModelsCache.RUnlock()
 	if cached != 3 {
 		t.Errorf("cache not populated: %d", cached)
@@ -533,9 +531,7 @@ func TestModelsDynamic(t *testing.T) {
 func TestModelsDynamicFallsBackToStatic(t *testing.T) {
 	// 清缓存
 	dynamicModelsCache.Lock()
-	dynamicModelsCache.ids = nil
-	dynamicModelsCache.fetched = time.Time{}
-	dynamicModelsCache.lastFail = time.Time{}
+	dynamicModelsCache.cn = dynamicModelsEntry{}
 	dynamicModelsCache.Unlock()
 
 	// 假上游 500
@@ -561,9 +557,7 @@ func TestModelsDynamicFallsBackToStatic(t *testing.T) {
 func TestModelsFetchFailurePenalizesAccount(t *testing.T) {
 	// 清缓存
 	dynamicModelsCache.Lock()
-	dynamicModelsCache.ids = nil
-	dynamicModelsCache.fetched = time.Time{}
-	dynamicModelsCache.lastFail = time.Time{}
+	dynamicModelsCache.cn = dynamicModelsEntry{}
 	dynamicModelsCache.Unlock()
 
 	p := testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999})
@@ -586,9 +580,7 @@ func TestModelsFetchFailurePenalizesAccount(t *testing.T) {
 func TestModelsNegativeCacheOnFetchFailure(t *testing.T) {
 	// 清缓存
 	dynamicModelsCache.Lock()
-	dynamicModelsCache.ids = nil
-	dynamicModelsCache.fetched = time.Time{}
-	dynamicModelsCache.lastFail = time.Time{}
+	dynamicModelsCache.cn = dynamicModelsEntry{}
 	dynamicModelsCache.Unlock()
 
 	var calls int
@@ -614,7 +606,7 @@ func TestModelsNegativeCacheOnFetchFailure(t *testing.T) {
 
 	// 冷却期结束（把失败时间戳拨回 10 分钟前）→ 应重新 fetch。
 	dynamicModelsCache.Lock()
-	dynamicModelsCache.lastFail = time.Now().Add(-10 * time.Minute)
+	dynamicModelsCache.cn.lastFail = time.Now().Add(-10 * time.Minute)
 	dynamicModelsCache.Unlock()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/models", nil))
@@ -623,6 +615,58 @@ func TestModelsNegativeCacheOnFetchFailure(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Errorf("want 2 fetch after cooldown, got %d", calls)
+	}
+}
+
+// TestRegionKeyAuth 分区 key 鉴权：cn/intl 专属 key 放行且限定区域；主 key 自动路由；非法 key 401。
+func TestRegionKeyAuth(t *testing.T) {
+	h := NewHandler(Config{
+		Pool:       testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at", ExpiresAt: 9999999999}),
+		Upstream:   upstream.New(),
+		APIKey:     "main",
+		RegionKeys: RegionKeys{Main: "main", CN: "k-cn", Global: "k-intl"},
+	})
+	cases := []struct {
+		key  string
+		want int
+	}{
+		{"main", 200},
+		{"k-cn", 200},
+		{"k-intl", 200},
+		{"wrong", 401},
+		{"", 401},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest("GET", "/v1/models", nil)
+		if c.key != "" {
+			req.Header.Set("Authorization", "Bearer "+c.key)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("key=%q code=%d want %d", c.key, rec.Code, c.want)
+		}
+	}
+}
+
+// TestAllowlistRegionScoping 分区白名单：model@cn 只放行 cn，model@global 只放行 global，
+// 裸 model 两区放行；区域交叉请求 403。
+func TestAllowlistRegionScoping(t *testing.T) {
+	entries := parseAllowlist([]string{"hy3@cn", "gpt-5.5@global", "glm-5.3"})
+	if !allowlistedFor(entries, "hy3", "cn") {
+		t.Error("hy3@cn should allow (cn, cn)")
+	}
+	if allowlistedFor(entries, "hy3", "global") {
+		t.Error("hy3@cn should NOT allow (global, cn)")
+	}
+	if !allowlistedFor(entries, "gpt-5.5", "global") {
+		t.Error("gpt-5.5@global should allow (global, global)")
+	}
+	if allowlistedFor(entries, "gpt-5.5", "cn") {
+		t.Error("gpt-5.5@global should NOT allow (cn, global)")
+	}
+	if !allowlistedFor(entries, "glm-5.3", "cn") || !allowlistedFor(entries, "glm-5.3", "global") {
+		t.Error("bare glm-5.3 should allow both regions")
 	}
 }
 

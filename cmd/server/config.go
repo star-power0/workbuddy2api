@@ -16,10 +16,18 @@ type Config struct {
 	APIKey    string `json:"api_key"`    // 空 = 不鉴权
 	AuthDir   string `json:"auth_dir"`   // ./auths
 	StateFile string `json:"state_file"` // ./data/state.json
-	Region    string `json:"region"`     // 只收 "cn"
+	Region    string `json:"region"`     // "cn" / "global" / "all"（双区混跑）
 
 	// ModelAllowlist 模型白名单：空 = 全部放行；非空时 /v1/models 过滤 + chat 请求校验。
 	ModelAllowlist []string `json:"model_allowlist"`
+
+	// RegionKeys 分区 API Key：命中 key 强制路由到对应区账号池（额度隔离）。
+	//   region_keys.cn / region_keys.global；空 = 该区无专属 key（走主 key 自动路由）。
+	// 主 key（api_key）语义不变：两区自动路由。
+	RegionKeys struct {
+		CN     string `json:"cn"`     // 强制国内池的 key
+		Global string `json:"global"` // 强制国际池的 key
+	} `json:"region_keys"`
 
 	Cooldown struct {
 		// hard_credit / err_threshold / err_cooldown 三个历史键已退役：
@@ -122,6 +130,12 @@ func applyEnv(c *Config) {
 	if v := os.Getenv("WB2A_API_KEY"); v != "" {
 		c.APIKey = v
 	}
+	if v := os.Getenv("WB2A_CN_KEY"); v != "" {
+		c.RegionKeys.CN = v
+	}
+	if v := os.Getenv("WB2A_INTL_KEY"); v != "" {
+		c.RegionKeys.Global = v
+	}
 	if v := os.Getenv("WB2A_AUTH_DIR"); v != "" {
 		c.AuthDir = v
 	}
@@ -179,8 +193,21 @@ func (c *Config) normalize() error {
 		c.Region = "cn"
 	}
 	c.Region = strings.ToLower(c.Region)
-	if c.Region != "cn" && c.Region != "global" {
-		return fmt.Errorf("region must be cn or global, got %q", c.Region)
+	if c.Region != "cn" && c.Region != "global" && c.Region != "all" {
+		return fmt.Errorf("region must be cn, global or all, got %q", c.Region)
+	}
+	// region_keys 防呆：三把 key 互不相同（相同会使区域路由歧义）。
+	c.RegionKeys.CN = strings.TrimSpace(c.RegionKeys.CN)
+	c.RegionKeys.Global = strings.TrimSpace(c.RegionKeys.Global)
+	if c.APIKey != "" {
+		for name, k := range map[string]string{"region_keys.cn": c.RegionKeys.CN, "region_keys.global": c.RegionKeys.Global} {
+			if k != "" && k == c.APIKey {
+				return fmt.Errorf("%s must differ from api_key", name)
+			}
+		}
+	}
+	if c.RegionKeys.CN != "" && c.RegionKeys.CN == c.RegionKeys.Global {
+		return fmt.Errorf("region_keys.cn and region_keys.global must differ")
 	}
 	if !strings.HasPrefix(c.Listen, ":") && !strings.Contains(c.Listen, ":") {
 		c.Listen = ":" + c.Listen

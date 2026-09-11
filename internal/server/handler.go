@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,6 +17,33 @@ import (
 	"workbuddy2api/internal/session"
 	"workbuddy2api/internal/upstream"
 )
+
+// ctxKeyRegion 请求上下文键：鉴权解析出的区域限定（"cn"/"global"/"" = 自动路由）。
+type ctxKeyRegion struct{}
+
+// RegionKeys 分区 key 集（Config 组装用导出形态）。
+type RegionKeys struct {
+	Main   string // 主 key：自动路由（"" 区域语义）
+	CN     string // 强制国内池
+	Global string // 强制国际池
+}
+
+// regionKeys 鉴权用分区 key 集（启动时从 config 快照，运行期只读）。
+type regionKeys = RegionKeys
+
+// resolveRegion 返回 key 对应的区域限定；key 不匹配任何一把返回 matched=false。
+func (rk *RegionKeys) resolveRegion(key string) (region string, matched bool) {
+	if rk.Main != "" && key == rk.Main {
+		return "", true
+	}
+	if rk.CN != "" && key == rk.CN {
+		return "cn", true
+	}
+	if rk.Global != "" && key == rk.Global {
+		return "global", true
+	}
+	return "", false
+}
 
 // Config handler 依赖。
 type Config struct {
@@ -34,6 +62,9 @@ type Config struct {
 	// Allowlist 模型白名单：空 = 全部放行；非空时 /v1/models 过滤 + chat 校验 403。
 	// admin 改白名单直接替换本 slice（引用不可变，并发读安全）。
 	Allowlist []string
+	// RegionKeys 分区 key（可选）：命中 cn/global 专属 key 的请求强制路由对应区池；
+	// 主 key 自动路由。零值 = 仅主 key 语义。
+	RegionKeys RegionKeys
 	// Admin 状态页依赖（可零值：对应能力降级）。
 	Admin AdminExtras
 }
@@ -55,6 +86,10 @@ func NewHandler(cfg Config) *Handler {
 	if cfg.RefreshSkew <= 0 {
 		cfg.RefreshSkew = 10 * time.Minute
 	}
+	// RegionKeys 归一化：Main 缺省取 APIKey（兼容零值 Config——只设 APIKey 时主 key 语义不变）。
+	if cfg.RegionKeys.Main == "" {
+		cfg.RegionKeys.Main = cfg.APIKey
+	}
 	h := &Handler{cfg: cfg, mux: http.NewServeMux()}
 	h.mux.HandleFunc("POST /v1/chat/completions", h.withAuth(h.chatCompletions))
 	h.mux.HandleFunc("GET /v1/models", h.withAuth(h.models))
@@ -72,9 +107,19 @@ func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if h.cfg.APIKey != "" {
 			authz := r.Header.Get("Authorization")
-			if !strings.HasPrefix(authz, "Bearer ") || strings.TrimPrefix(authz, "Bearer ") != h.cfg.APIKey {
+			if !strings.HasPrefix(authz, "Bearer ") {
 				writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
 				return
+			}
+			key := strings.TrimPrefix(authz, "Bearer ")
+			region, matched := h.cfg.RegionKeys.resolveRegion(key)
+			if !matched {
+				writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
+				return
+			}
+			// 区域限定随上下文传递（"" = 主 key 自动路由）。
+			if region != "" {
+				r = r.WithContext(context.WithValue(r.Context(), ctxKeyRegion{}, region))
 			}
 		}
 		next(w, r)
@@ -102,6 +147,8 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	if redisMode == "" {
 		redisMode = "noop"
 	}
+	cnTotal, cnHealthy := h.cfg.Pool.CountsByRegion("cn")
+	glTotal, glHealthy := h.cfg.Pool.CountsByRegion("global")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"accounts":        h.cfg.Pool.List(),
 		"total":           total,
@@ -111,6 +158,10 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		"in_flight_full":  inFlightFull,
 		"sticky_sessions": sticky,
 		"redis_mode":      redisMode,
+		"regions": map[string]any{
+			"cn":      map[string]int{"total": cnTotal, "healthy": cnHealthy},
+			"global":  map[string]int{"total": glTotal, "healthy": glHealthy},
+		},
 	})
 }
 
@@ -128,9 +179,13 @@ var staticModels = []map[string]any{
 	{"id": "deepseek-v4-flash", "object": "model", "created": 1753600000, "owned_by": "workbuddy", "context_length": 131072},
 }
 
-// dynamicModelsCache 动态模型缓存。
+// dynamicModelsCache 动态模型缓存（按区各一份；region="" 为旧单区语义，仅测试直接注入用）。
 var dynamicModelsCache struct {
 	sync.RWMutex
+	cn, intl dynamicModelsEntry
+}
+
+type dynamicModelsEntry struct {
 	ids      []upstream.ModelInfo
 	fetched  time.Time // 最近一次成功拉取时间
 	lastFail time.Time // 最近一次拉取失败时间（负缓存）
@@ -142,93 +197,240 @@ const (
 )
 
 // models 返回模型列表：优先动态（缓存 1h），失败回退静态表；白名单非空时过滤。
+// 分区 key（cn/global）只返回对应区目录（额度隔离语义）；主 key 返回两区并集（去重）。
 func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
+	keyRegion, _ := r.Context().Value(ctxKeyRegion{}).(string)
+	var list []map[string]any
+	switch keyRegion {
+	case "cn":
+		cnInfos, _ := h.allRegionModels()
+		list = h.wrapModels(cnInfos)
+		if len(list) == 0 {
+			list = staticModels
+		}
+	case "global":
+		_, glInfos := h.allRegionModels()
+		list = h.wrapModels(glInfos) // 无国际账号时为空列表（不暴露他区模型）
+	default:
+		list = h.modelList()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
-		"data":   filterModels(h.modelList(), h.cfg.Allowlist),
+		"data":   filterModels(list, parseAllowlist(h.cfg.Allowlist)),
 	})
 }
 
-// filterModels 按白名单 id 过滤模型条目；白名单空 = 全部放行。
-func filterModels(list []map[string]any, allowlist []string) []map[string]any {
-	if len(allowlist) == 0 {
+// wrapModels ModelInfo 列表 → OpenAI 格式（modelList 的去重包装器拆出来的公用部分）。
+func (h *Handler) wrapModels(infos []upstream.ModelInfo) []map[string]any {
+	if len(infos) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(infos))
+	for _, mi := range infos {
+		entry := map[string]any{
+			"id":                mi.ID,
+			"object":            "model",
+			"created":           1753600000,
+			"owned_by":          "workbuddy",
+			"context_length":    mi.ContextWindow,
+			"max_output_tokens": mi.MaxTokens,
+		}
+		if mi.Region != "" {
+			entry["region"] = mi.Region // admin 页标注用；OpenAI 客户端忽略未知字段
+		}
+		if mi.ContextWindow == 0 {
+			entry["context_length"] = 131072 // 兜底
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// filterModels 按白名单过滤模型条目（条目可带 region；两区条目均放行）；白名单空 = 全部放行。
+func filterModels(list []map[string]any, entries []allowlistEntry) []map[string]any {
+	if len(entries) == 0 {
 		return list
 	}
 	out := make([]map[string]any, 0, len(list))
 	for _, m := range list {
-		if id, ok := m["id"].(string); ok && allowlisted(allowlist, id) {
+		id, ok := m["id"].(string)
+		if !ok {
+			continue
+		}
+		rg, _ := m["region"].(string)
+		if allowlistedFor(entries, id, rg) {
 			out = append(out, m)
 		}
 	}
 	return out
 }
 
-// allowlisted 精确匹配白名单。
-func allowlisted(allowlist []string, model string) bool {
-	for _, a := range allowlist {
-		if a == model {
+// allowlistEntry 单条白名单：id + 可选区域限定（"" = 两区生效，兼容旧纯 id 条目）。
+type allowlistEntry struct {
+	ID     string
+	Region string // "cn" / "global" / ""（两区）
+}
+
+// parseAllowlist 解析白名单条目：支持 "model"（两区）与 "model@cn" / "model@global"（分区）。
+func parseAllowlist(items []string) []allowlistEntry {
+	out := make([]allowlistEntry, 0, len(items))
+	for _, raw := range items {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		e := allowlistEntry{ID: s}
+		if i := strings.LastIndex(s, "@"); i > 0 {
+			suffix := strings.ToLower(s[i+1:])
+			if suffix == "cn" || suffix == "global" {
+				e.ID, e.Region = s[:i], suffix
+			}
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// allowlistedFor 判定 (model, region) 是否放行：条目 region 为空 = 两区生效；
+// region 非空时仅匹配对应区（region 空的请求按任意区放行语义处理）。
+func allowlistedFor(entries []allowlistEntry, model, region string) bool {
+	for _, e := range entries {
+		if e.ID != model {
+			continue
+		}
+		if e.Region == "" || region == "" || e.Region == region {
 			return true
 		}
 	}
 	return false
 }
 
-// modelList 动态获取模型列表并包装成 OpenAI 格式（含 context_length）。
+// allRegionModels 返回（国内表， 国际表）。国内无账号时国内表为 nil（回退静态表）；
+// 国际无账号时国际表恒 nil（国际模型不对外暴露，路由全部落国内）。
+// 返回前给每个条目标上 Region（admin 页标注 + modelRegion 二次利用）。
+// 注意：跨区同名模型**不去重**——admin 页两区各显示一条（对齐官方客户端目录）；
+// 去重只发生在 modelList() 的对外 /v1/models 输出（OpenAI 语义要求 id 唯一）。
+func (h *Handler) allRegionModels() (cn, intl []upstream.ModelInfo) {
+	cnRaw := h.fetchDynamicModelsFor("cn")
+	intl = h.fetchDynamicModelsFor("global")
+	cn = make([]upstream.ModelInfo, len(cnRaw))
+	for i, mi := range cnRaw {
+		mi.Region = "cn"
+		cn[i] = mi
+	}
+	for i := range intl {
+		intl[i].Region = "global"
+	}
+	return cn, intl
+}
+
+// adminRegionModels admin 页专用：两区原始表（不去重，跨区模型两区各一条，
+// 对齐官方客户端目录）。条目只含 id/region。
+func (h *Handler) adminRegionModels() []map[string]any {
+	cnInfos, glInfos := h.allRegionModels()
+	out := make([]map[string]any, 0, len(cnInfos)+len(glInfos))
+	for _, mi := range cnInfos {
+		out = append(out, map[string]any{"id": mi.ID, "region": "cn"})
+	}
+	for _, mi := range glInfos {
+		out = append(out, map[string]any{"id": mi.ID, "region": "global"})
+	}
+	return out
+}
+
+// modelList 动态获取模型列表（两区并集去重，国内优先）并包装成 OpenAI 格式（含 context_length）。
+// 两区动态表都拿不到时回退静态 CN 表。
 func (h *Handler) modelList() []map[string]any {
-	if infos := h.fetchDynamicModels(); len(infos) > 0 {
-		out := make([]map[string]any, 0, len(infos))
-		for _, mi := range infos {
-			entry := map[string]any{
-				"id":                mi.ID,
-				"object":            "model",
-				"created":           1753600000,
-				"owned_by":          "workbuddy",
-				"context_length":    mi.ContextWindow,
-				"max_output_tokens": mi.MaxTokens,
-			}
-			if mi.ContextWindow == 0 {
-				entry["context_length"] = 131072 // 兜底
-			}
-			out = append(out, entry)
+	cnInfos, glInfos := h.allRegionModels()
+	seen := map[string]bool{}
+	var infos []upstream.ModelInfo
+	for _, mi := range cnInfos {
+		if !seen[mi.ID] {
+			seen[mi.ID] = true
+			infos = append(infos, mi)
 		}
-		return out
+	}
+	for _, mi := range glInfos {
+		if !seen[mi.ID] {
+			seen[mi.ID] = true
+			infos = append(infos, mi)
+		}
+	}
+	if len(infos) > 0 {
+		return h.wrapModels(infos)
 	}
 	return staticModels
 }
 
-// fetchDynamicModels 从池中任一健康账号拉模型列表（含 contextWindow/maxTokens），缓存 1h。
-// 拉取失败记录时间戳进入 5min 负缓存，冷却期内直接用静态表，避免反复打上游。
-func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
+// modelRegion 解析模型所属区（只读缓存表，不触发上游拉取——chat 热路径安全）：
+// 国际表有它 → "global"；国内表有它（国际表没有）→ "cn"；两区都有或都未知 → ""（任意区，全池轮转）。
+// 缓存表由 /v1/models 与 admin 页访问驱动刷新；空表阶段未知模型走全池轮换（与旧行为一致）。
+func (h *Handler) modelRegion(model string) string {
 	dynamicModelsCache.RLock()
-	if len(dynamicModelsCache.ids) > 0 && time.Since(dynamicModelsCache.fetched) < dynamicModelsTTL {
-		out := dynamicModelsCache.ids
+	cnInfos := dynamicModelsCache.cn.ids
+	glInfos := dynamicModelsCache.intl.ids
+	dynamicModelsCache.RUnlock()
+	inCN, inGL := false, false
+	for _, mi := range cnInfos {
+		if mi.ID == model {
+			inCN = true
+			break
+		}
+	}
+	for _, mi := range glInfos {
+		if mi.ID == model {
+			inGL = true
+			break
+		}
+	}
+	switch {
+	case inGL && !inCN:
+		return "global"
+	case inCN && !inGL:
+		return "cn"
+	default:
+		return "" // 两区都有 / 都未知：任意区
+	}
+}
+
+// fetchDynamicModelsFor 从指定 region 池中任一健康账号拉模型列表（含 contextWindow/maxTokens），缓存 1h。
+// 拉取失败记录时间戳进入 5min 负缓存，冷却期内直接用静态表，避免反复打上游。
+// region="cn" 时池中无账号返回 nil（回退静态表）；region="global" 无账号同样 nil（不暴露国际模型）。
+func (h *Handler) fetchDynamicModelsFor(region string) []upstream.ModelInfo {
+	ent := &dynamicModelsCache.cn
+	if region == "global" {
+		ent = &dynamicModelsCache.intl
+	}
+	dynamicModelsCache.RLock()
+	if len(ent.ids) > 0 && time.Since(ent.fetched) < dynamicModelsTTL {
+		out := ent.ids
 		dynamicModelsCache.RUnlock()
 		return out
 	}
 	// 失败负缓存：冷却期内不再请求上游。
-	if !dynamicModelsCache.lastFail.IsZero() && time.Since(dynamicModelsCache.lastFail) < modelsFetchFailCooldown {
+	if !ent.lastFail.IsZero() && time.Since(ent.lastFail) < modelsFetchFailCooldown {
 		dynamicModelsCache.RUnlock()
 		return nil
 	}
 	dynamicModelsCache.RUnlock()
 
-	acct := h.cfg.Pool.Pick()
+	acct := h.cfg.Pool.PickForRegion(region, nil)
 	if acct == nil {
 		return nil
 	}
 	infos, err := h.cfg.Upstream.FetchModels(acct)
 	if err != nil || len(infos) == 0 {
-		// 拉取失败惩罚该账号，避免下次 Pick 又选中同一个反复失败；lastFail 保持全局负缓存。
+		// 拉取失败惩罚该账号，避免下次 Pick 又选中同一个反复失败；lastFail 保持该区负缓存。
 		h.cfg.Pool.NoteError(acct.UID)
 		dynamicModelsCache.Lock()
-		dynamicModelsCache.lastFail = time.Now()
+		ent.lastFail = time.Now()
 		dynamicModelsCache.Unlock()
 		return nil
 	}
 	dynamicModelsCache.Lock()
-	dynamicModelsCache.ids = infos
-	dynamicModelsCache.fetched = time.Now()
-	dynamicModelsCache.lastFail = time.Time{} // 成功则清空负缓存
+	ent.ids = infos
+	ent.fetched = time.Now()
+	ent.lastFail = time.Time{} // 成功则清空负缓存
 	dynamicModelsCache.Unlock()
 	return infos
 }
@@ -249,8 +451,12 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	st := newChatStat(time.Now(), body, peek.Stream)
 	defer st.done()
 
-	// 白名单门禁：非空时请求模型必须在列内（zcode-api 同语义 403 model_not_allowed）。
-	if len(h.cfg.Allowlist) > 0 && !allowlisted(h.cfg.Allowlist, st.model) {
+	// key 区域限定（"" = 主 key 自动路由）。
+	keyRegion, _ := r.Context().Value(ctxKeyRegion{}).(string)
+
+	// 白名单门禁：非空时请求模型必须对 (模型, key区域) 放行（zcode-api 同语义 403 model_not_allowed）。
+	entries := parseAllowlist(h.cfg.Allowlist)
+	if len(entries) > 0 && !allowlistedFor(entries, st.model, keyRegion) {
 		st.status = http.StatusForbidden
 		writeOpenAIError(w, http.StatusForbidden, "model_not_allowed",
 			"model "+st.model+" not in allowlist")
@@ -269,6 +475,19 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			if uid, ok := h.cfg.Session.Resolve(sessKey); ok {
 				stickyUID = uid
 			}
+		}
+	}
+
+	// 区域限定：分区 key（cn/global）优先于模型自动路由——额度隔离语义，
+	// key 说了算。主 key（无区域限定）时回落到按模型所属区自动路由。
+	modelRegion := keyRegion
+	if modelRegion == "" {
+		modelRegion = h.modelRegion(peek.Model)
+	}
+	if stickyUID != "" && modelRegion != "" {
+		if a := h.cfg.Pool.PickByUID(stickyUID); a != nil && a.Region() != modelRegion {
+			h.cfg.Session.Unbind(sessKey)
+			stickyUID = ""
 		}
 	}
 
@@ -306,7 +525,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if acct == nil {
-			acct = h.cfg.Pool.PickExcluding(tried)
+			acct = h.pickForModel(modelRegion, tried)
 		}
 		if acct == nil {
 			st.status = http.StatusServiceUnavailable
@@ -402,6 +621,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", msg)
 	st.status = http.StatusServiceUnavailable
+}
+
+// pickForModel 按模型所属区选号：region 非空走 PickForRegion（区池隔离），
+// region 空（两区都有/未知/单区部署）走全池轮换（原语义）。
+func (h *Handler) pickForModel(region string, tried map[string]bool) *auth.Auth {
+	if region != "" {
+		return h.cfg.Pool.PickForRegion(region, tried)
+	}
+	return h.cfg.Pool.PickExcluding(tried)
 }
 
 // applyErrorPolicy 按错误分类对账号施加冷却/禁用/熔断策略（最终版状态机）。

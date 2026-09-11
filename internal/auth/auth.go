@@ -118,6 +118,10 @@ func Parse(raw []byte) (*Auth, error) {
 	if strings.TrimSpace(a.AccessToken) == "" {
 		return nil, fmt.Errorf("parse_error: missing accessToken")
 	}
+	// expiresAt 单位归一化：>1e12 视为毫秒（外部工具/官方 .info 形态）转秒，本项目全链路用秒。
+	if a.ExpiresAt > 1_000_000_000_000 {
+		a.ExpiresAt /= 1000
+	}
 	return &a, nil
 }
 
@@ -157,7 +161,8 @@ func (a *Auth) SaveAtomic() error {
 	return os.Rename(tmp, a.FilePath)
 }
 
-// LoadDir 扫描 dir 下 workbuddy*.json，只收 wantRegion（"cn"/"global"）。
+// LoadDir 扫描 dir 下 workbuddy*.json，只收 wantRegion（"cn"/"global"/"all"）。
+// "all" = 双区混收（每个文件仍按其 domain 判定自身区域）。
 // 解析失败与 region 不符的文件静默跳过（启动日志由调用方统计）。
 func LoadDir(dir, wantRegion string) ([]*Auth, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "workbuddy*.json"))
@@ -171,7 +176,10 @@ func LoadDir(dir, wantRegion string) ([]*Auth, error) {
 			continue
 		}
 		a, err := Parse(raw)
-		if err != nil || a.Region() != wantRegion {
+		if err != nil {
+			continue
+		}
+		if wantRegion != "all" && a.Region() != wantRegion {
 			continue
 		}
 		a.FilePath = f

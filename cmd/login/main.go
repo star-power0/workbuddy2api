@@ -23,24 +23,31 @@ import (
 	"time"
 )
 
-// 与 /root/qoderwork/workbuddy/main.go:82-96 完全一致的常量（CN only）
+// 站点常量；intl（workbuddy.ai）端点与 CN 同构（/v2/plugin/auth/*），参考实现实测可用。
 const (
-	upstreamBaseCN    = "https://copilot.tencent.com"
-	clientUA          = "CLI/2.63.2 CodeBuddy/2.63.2"
-	originReferer     = "https://www.codebuddy.cn"
-	endpointAuthState = upstreamBaseCN + "/v2/plugin/auth/state?platform=CLI"
-	endpointLoginAcct = upstreamBaseCN + "/v2/plugin/login/account?state="
-	endpointAuthToken = upstreamBaseCN + "/v2/plugin/auth/token?state="
-	stateFile         = "/tmp/wb2api-login-state.json"
+	clientUA  = "CLI/2.63.2 CodeBuddy/2.63.2"
+	stateFile = "/tmp/wb2api-login-state.json"
 )
 
+// siteConf 单站点常量集。
+type siteConf struct {
+	chatBase    string // OAuth state/token/account 端点所在域
+	originRefer string // Origin/Referer
+	platform    string // auth/state 的 platform 参数
+}
+
+var sites = map[string]siteConf{
+	"cn":   {chatBase: "https://copilot.tencent.com", originRefer: "https://www.codebuddy.cn", platform: "CLI"},
+	"intl": {chatBase: "https://www.workbuddy.ai", originRefer: "https://www.workbuddy.ai", platform: "workbuddy"},
+}
+
 // commonHeaders 与 main.go:496-503 一致
-func commonHeaders(req *http.Request) {
+func commonHeaders(req *http.Request, sc siteConf) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/plain, */*")
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
-	req.Header.Set("Origin", originReferer)
-	req.Header.Set("Referer", originReferer+"/")
+	req.Header.Set("Origin", sc.originRefer)
+	req.Header.Set("Referer", sc.originRefer+"/")
 	req.Header.Set("User-Agent", clientUA)
 }
 
@@ -60,7 +67,8 @@ func doJSON(client *http.Client, method, fullURL string, headers func(*http.Requ
 	if headers != nil {
 		headers(req)
 	} else {
-		commonHeaders(req)
+		// 默认头走 CN conf（默认头仅 url/poll 的无 site 上下文调用使用）
+		commonHeaders(req, sites["cn"])
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -91,15 +99,34 @@ func fatal(format string, args ...any) {
 
 type loginState struct {
 	State string `json:"state"`
+	Site  string `json:"site,omitempty"` // url 阶段落盘，poll 阶段防呆回读
 }
 
 func main() {
 	if len(os.Args) < 2 {
-		fatal("usage: login <url|poll>")
+		fatal("usage: login <url|poll> [-site cn|intl]")
 	}
+	// 站点参数：-site cn（默认）| intl；url 与 poll 必须同站。
+	site := "cn"
+	args := os.Args[2:]
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-site" && i+1 < len(args) {
+			site = args[i+1]
+			i++
+		}
+	}
+	sc, ok := sites[site]
+	if !ok {
+		fatal("unknown site %q (want cn|intl)", site)
+	}
+
 	// 每个流程独立 cookie jar（oauth.go:22-29：多账号登录互不串会话）
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Timeout: 30 * time.Second, Jar: jar}
+
+	endpointAuthState := sc.chatBase + "/v2/plugin/auth/state?platform=" + sc.platform
+	endpointLoginAcct := sc.chatBase + "/v2/plugin/login/account?state="
+	endpointAuthToken := sc.chatBase + "/v2/plugin/auth/token?state="
 
 	switch os.Args[1] {
 	case "url":
@@ -115,7 +142,7 @@ func main() {
 		if err := json.Unmarshal(data, &st); err != nil || st.State == "" || st.AuthURL == "" {
 			fatal("auth state: missing state or authUrl")
 		}
-		raw, _ := json.Marshal(loginState{State: st.State})
+		raw, _ := json.Marshal(loginState{State: st.State, Site: site})
 		if err := os.WriteFile(stateFile, raw, 0o600); err != nil {
 			fatal("write state: %v", err)
 		}
@@ -130,6 +157,12 @@ func main() {
 		if err := json.Unmarshal(raw, &ls); err != nil {
 			fatal("parse state: %v", err)
 		}
+		// poll 时的站点以 state 落盘记录为准（url/poll 传参不一致时防呆）
+		if ls.Site != "" {
+			sc = sites[ls.Site]
+		}
+		endpointAuthToken = sc.chatBase + "/v2/plugin/auth/token?state="
+		endpointLoginAcct = sc.chatBase + "/v2/plugin/login/account?state="
 		// handlePollLogin (oauth.go:108-162)：auth/token 是权威登录状态端点，
 		// pending 时业务 code 非 0（"login ing"），完成时 code=0 + token bundle
 		tokRaw, status, errTok := doJSON(client, http.MethodGet, endpointAuthToken+ls.State, nil, nil)
@@ -155,17 +188,22 @@ func main() {
 			Nickname     string `json:"nickname"`
 		}
 		acctHeaders := func(r *http.Request) {
-			commonHeaders(r)
+			commonHeaders(r, sc)
 			r.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 		}
 		if acctRaw, _, errAcct := doJSON(client, http.MethodGet, endpointLoginAcct+ls.State, acctHeaders, nil); errAcct == nil {
 			_ = json.Unmarshal(acctRaw, &acct)
 		}
+		// intl token 若未带 domain，落盘前补齐（auth.Region 靠 domain 判区）
+		domain := tok.Domain
+		if domain == "" && ls.Site == "intl" {
+			domain = sc.originRefer
+		}
 		out := map[string]any{
 			"access_token":  tok.AccessToken,
 			"refresh_token": tok.RefreshToken,
 			"expires_in":    tok.ExpiresIn,
-			"domain":        tok.Domain,
+			"domain":        domain,
 			"uid":           acct.UID,
 			"enterprise_id": acct.EnterpriseID,
 			"nickname":      acct.Nickname,

@@ -47,6 +47,7 @@ func (k CoolKind) String() string {
 type Status struct {
 	UID             string    `json:"uid"`
 	Nickname        string    `json:"nickname,omitempty"`
+	Region          string    `json:"region"`
 	Credits         int64     `json:"credits"`
 	Cooling         bool      `json:"cooling"`
 	CoolKind        string    `json:"cool_kind,omitempty"`
@@ -442,19 +443,51 @@ func (p *Pool) PickExcluding(tried map[string]bool) *auth.Auth {
 	return p.pick(tried)
 }
 
-// pick 在 healthy 候选集中按三因子权重加权随机选出账号，并记录 lastUsed（防并发撞号）。
+// PickForRegion 同 pick，但只在指定 region（"cn"/"global"）的账号中挑选；
+// 全冷却兜底同样限定 region。region 池整体不可用时返回 nil（调用方按无健康账号处理）。
+func (p *Pool) PickForRegion(region string, tried map[string]bool) *auth.Auth {
+	return p.pickIn(region, tried)
+}
+
+// CountsByRegion 返回指定 region 的 total/healthy 计数（供 /status 与 admin 概览按区分列）。
+func (p *Pool) CountsByRegion(region string) (total, healthy int) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	now := time.Now()
+	for _, e := range p.byUID {
+		if e.a.Region() != region {
+			continue
+		}
+		total++
+		if e.healthy(now) {
+			healthy++
+		}
+	}
+	return total, healthy
+}
+
+// pick 在全部 healthy 候选集中按三因子权重加权随机选出账号（不限 region）。
+func (p *Pool) pick(tried map[string]bool) *auth.Auth {
+	return p.pickIn("", tried)
+}
+
+// pickIn 在 healthy 候选集中按三因子权重加权随机选出账号，并记录 lastUsed（防并发撞号）。
+// region 非空（"cn"/"global"）时只在所属账号中挑选（含全冷却兜底）。
 // 候选集是 top5 近似：先按三因子权重（weightOf）降序取前 5（credits 只是权重的一个因子，
 // 闲置补偿与成功率同样决定谁进短名单），再在 top5 内做防撞号过滤。
 // 并发防雪崩：跳过 lastUsed 距今 < minPickGap 的账号（除非 top5 全部刚被用过，
 // 此时退回最近最少使用 LRU 账号），迫使高并发请求发散，而不是全部撞同一高分账号。
 // minPickGap=0（测试用）时过滤恒通过，退化为纯加权随机。
-func (p *Pool) pick(tried map[string]bool) *auth.Auth {
+func (p *Pool) pickIn(region string, tried map[string]bool) *auth.Auth {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
 
 	var cands []*entry
 	for uid, e := range p.byUID {
+		if region != "" && e.a.Region() != region {
+			continue
+		}
 		if tried != nil && tried[uid] {
 			continue
 		}
@@ -469,7 +502,7 @@ func (p *Pool) pick(tried map[string]bool) *auth.Auth {
 	if len(cands) == 0 {
 		// 全冷却兜底：无 healthy 候选时，从冷却账号里选 until 最早到期的一个
 		// （熔断/冷却共用 expiry 口径，取较早截止者）。禁用的账号永不参与兜底。
-		return p.pickEarliestExpiryLocked(tried, now)
+		return p.pickEarliestExpiryLocked(region, tried, now)
 	}
 	// top5 短名单按三因子权重降序截断（而非 credits 单纯降序）：否则闲置补偿 + 成功率
 	// 根本进不了短名单决策，低 credits 但高成功率/久置的账号会永远排不进 top5。
@@ -544,10 +577,14 @@ func (p *Pool) pick(tried map[string]bool) *auth.Auth {
 // pickEarliestExpiryLocked 全冷却兜底：在非禁用的软冷却/熔断账号中选截止最早的一个。
 // 分级：disabled 永不参与；CoolHard（余额耗尽，等签到的号）同样排除——调了必 402，浪费轮换并产生噪音日志；
 // CoolSoft 与熔断号允许参与（可能已恢复，失败成本仅一轮换）。
-// 被 tried 排除、在途占满的账号同样跳过（维持请求级轮换 + 租约语义）。无任何可用返回 nil。
-func (p *Pool) pickEarliestExpiryLocked(tried map[string]bool, now time.Time) *auth.Auth {
+// region 非空时只在所属账号中兜底。被 tried 排除、在途占满的账号同样跳过（维持请求级轮换 + 租约语义）。
+// 无任何可用返回 nil。
+func (p *Pool) pickEarliestExpiryLocked(region string, tried map[string]bool, now time.Time) *auth.Auth {
 	var best *entry
 	for uid, e := range p.byUID {
+		if region != "" && e.a.Region() != region {
+			continue
+		}
 		if tried != nil && tried[uid] {
 			continue
 		}
@@ -723,9 +760,15 @@ func (p *Pool) CooldownUntilTomorrow4AM(uid string, reason string) {
 	p.Cooldown(uid, CoolHard, nextDay4AM(now).Sub(now), reason)
 }
 
-// nextDay4AM 返回 now 所属日期的次日 04:00（与 now 同一时区）。
-// time.Date 对日溢出自动进位（月末→下月 1 号、年末→下年 1 号），天然覆盖跨日/跨月/跨年。
+// nextDay4AM 返回 now 之后最近的 04:00（与 now 同一时区）。
+// 注意不能用 Day()+1：00:00-04:00 之间"次日 04:00"尚未越过当天的 04:00，
+// 按次日算会得到 25-28h 后（超出"24h 内"的契约）。time.Date 对日溢出自动进位
+//（月末→下月 1 号、年末→下年 1 号），天然覆盖跨日/跨月/跨年。
 func nextDay4AM(now time.Time) time.Time {
+	today4 := time.Date(now.Year(), now.Month(), now.Day(), 4, 0, 0, 0, now.Location())
+	if now.Before(today4) {
+		return today4
+	}
 	return time.Date(now.Year(), now.Month(), now.Day()+1, 4, 0, 0, 0, now.Location())
 }
 
@@ -918,6 +961,7 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 	st := Status{
 		UID:             uid,
 		Nickname:        e.a.Nickname,
+		Region:          e.a.Region(),
 		Credits:         e.credits,
 		Cooling:         now.Before(e.until) || now.Before(e.breakerUntil),
 		Reason:          e.reason,

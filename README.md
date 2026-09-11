@@ -1,21 +1,22 @@
 # WorkBuddy2API（本地维护版）
 
-> WorkBuddy CN（CodeBuddy / copilot.tencent.com）的 OpenAI 兼容反向代理，支持 OAuth 登录、多账号轮转、工具调用与流式响应。
+> WorkBuddy CN（CodeBuddy / copilot.tencent.com）+ 海外版（workbuddy.ai）的 OpenAI 兼容反向代理，支持 OAuth 登录、多账号双区轮转、工具调用与流式响应。
 
-## 本地部署卡（2026-09-06）
+## 本地部署卡（2026-09-12）
 
 | 项 | 值 |
 |---|---|
 | 上游来源 | Sliverkiss/workbuddy2api（Go，本地补丁维护，改动见 CHANGELOG.md） |
 | 服务地址 | `http://127.0.0.1:8091/v1`（OpenAI Chat Completions 兼容，支持 tools） |
-| 鉴权 | `<REDACTED-API-KEY>` |
-| 控制台 | `http://127.0.0.1:8091/admin`（概览/白名单/签到/请求日志） |
+| 鉴权 | 主 key `<REDACTED-API-KEY>`（自动路由）；分区 key：CN `sk-wb-cn-c9f5…` / INTL `sk-wb-intl-f556…`（强制对应区额度池，见 config.json `region_keys`） |
+| 控制台 | `http://127.0.0.1:8091/admin`（概览/白名单/签到/请求日志，账号标 CN/INTL 区） |
 | 启停 | `start-workbuddy.cmd` / `stop-workbuddy.cmd`（无窗口，watchdog 守护） |
-| 登录 | `login-workbuddy.ps1`（Windows 原生 OAuth，替代上游 login.sh） |
+| 登录 | `login-workbuddy.ps1`（国内默认；海外 `.\login-workbuddy.ps1 -Site intl`） |
+| 区域 | `region: "all"` 双区混跑：国内+海外账号同池，模型按所属区路由 |
 | 模型 | GLM / DeepSeek / Kimi / MiniMax 等，白名单在 `/admin` 勾选管理 |
-| 积分 | 约 699/700，自动签到 09:00 / 21:00 |
+| 积分 | 国内约 699/700，自动签到 09:00 / 21:00（两区各自签到） |
 | 工具调用 | ✅ 完整支持（本机执行，agent 后端可用） |
-| 已知问题 | 详见 CHANGELOG.md（v1-v3：看门狗误杀修复、白名单、TTFB/耗时列） |
+| 已知问题 | 详见 CHANGELOG.md（v11：海外接入 / nextDay4AM 修复） |
 
 ## 功能特性
 
@@ -48,6 +49,12 @@ cp config.example.json config.json
 ./login.sh
 # 打开浏览器登录 → 按 y → 自动落盘 auths/ → 重启容器
 ```
+
+> **添加海外版（workbuddy.ai）账号**（Windows 本地部署）：
+> ```powershell
+> .\login-workbuddy.ps1 -Site intl
+> ```
+> 浏览器扫码登录后凭证同样落盘 `auths/`（domain=www.workbuddy.ai，服务自动识别为 INTL 区）。
 
 ### 3. 启动服务
 

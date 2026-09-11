@@ -137,8 +137,10 @@ func New() *Client {
 		SanitizeFingerprints: true,
 		ChatBaseCN:           "https://copilot.tencent.com",
 		BillingBaseCN:        "https://www.codebuddy.cn",
-		ChatBaseGlobal:       "https://www.workbuddy.ai",
-		BillingBaseGlob:      "https://www.workbuddy.ai",
+		// 全球区 chat 走 workbuddy.ai 自身域名（实测：intl token 打 copilot 一律 401 APISIX 层拒绝，
+		// 打 workbuddy.ai/v2/chat/completions 正常出流）。参考实现的"同后端"口径不成立，以实测为准。
+		ChatBaseGlobal:  "https://www.workbuddy.ai",
+		BillingBaseGlob: "https://www.workbuddy.ai",
 	}
 }
 
@@ -246,6 +248,11 @@ func (c *Client) RefreshToken(a *auth.Auth) error {
 // 非 2xx 时 rc 为 nil、body 为上游响应体（供调用方 Classify(status, string(body))）、err 为 nil；
 // 只有传输层失败才返回 err。
 func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status int, respBody []byte, err error) {
+	// 国际站强制首条消息为 system（上游 code=11128 "first message is not system prompt"）：
+	// 客户端首条非 system 时网关自动补一条兜底，客户端零改造。
+	if a.Region() == "global" {
+		body = ensureLeadingSystem(body)
+	}
 	url := c.chatBase(a) + "/v2/chat/completions"
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(c.prepareBody(body)))
 	if err != nil {
@@ -275,22 +282,36 @@ type ModelInfo struct {
 	ContextWindow int64    // = maxInputTokens
 	MaxTokens     int64    // = maxOutputTokens
 	Efforts       []string // reasoning.supportedEfforts（空=未知/固定档）
+	Region        string   // 条目来源区（"cn"/"global"），由 server 层标注；零值=未标注
 }
 
 // FetchModels 调上游动态模型接口。
 // 字段名与上游实际返回对齐：maxInputTokens（非 contextWindow）、maxOutputTokens（非 maxTokens）。
+// 端点按区分支：国内 /console/enterprises/personal/models（含 supportedEfforts，供 effort 降级）；
+// 国际站该端点不存在（APISIX 500），走 /v3/config。
+// 国际站 /v3/config 按 UA 返回不同目录：WorkBuddy/5.5.2 桌面客户端视角（21 个，与官方客户端
+// 模型下拉一致，含 gpt-6-astra / hy4-preview-f / hy3 免费标）；CLI UA 返回 35 个 CLI 视角。
+// 取桌面视角（与维护者在官方客户端看到的模型一致），需 x-client-platform: workbuddy。
 func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
 	url := c.chatBase(a) + "/console/enterprises/personal/models"
+	ua := clientUA
+	if a != nil && a.Region() == "global" {
+		url = c.BillingBaseGlob + "/v3/config"
+		ua = "WorkBuddy/5.5.2"
+	}
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+a.AccessToken)
 	req.Header.Set("Accept", "application/json")
+	if a != nil && a.Region() == "global" {
+		req.Header.Set("X-Client-Platform", "workbuddy")
+	}
 	origin := originRefererFor(a)
 	req.Header.Set("Origin", origin)
 	req.Header.Set("Referer", origin+"/")
-	req.Header.Set("User-Agent", clientUA)
+	req.Header.Set("User-Agent", ua)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err
@@ -460,4 +481,45 @@ func truncate(s string, n int) string {
 		return s[:n]
 	}
 	return s
+}
+
+// defaultSystemPrompt 国际站兜底 system（客户端未携带时注入）。
+const defaultSystemPrompt = "You are a helpful assistant."
+
+// ensureLeadingSystem 国际站 chat 强制首条消息为 system（上游 code=11128）。
+// 首条非 system（user/developer/assistant 等）或缺/空 messages 时自动补一条 system 兜底；
+// 已是 system 或 body 非 JSON 等异常形态一律原样返回（交由上游报真实错误）。
+func ensureLeadingSystem(body []byte) []byte {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return body
+	}
+	sysMsg, _ := json.Marshal(map[string]string{"role": "system", "content": defaultSystemPrompt})
+	raw, ok := obj["messages"]
+	if !ok {
+		obj["messages"] = json.RawMessage("[" + string(sysMsg) + "]")
+	} else {
+		var msgs []json.RawMessage
+		if uerr := json.Unmarshal(raw, &msgs); uerr != nil || len(msgs) == 0 {
+			obj["messages"] = json.RawMessage("[" + string(sysMsg) + "]")
+		} else {
+			var first struct {
+				Role string `json:"role"`
+			}
+			if err := json.Unmarshal(msgs[0], &first); err != nil || strings.EqualFold(strings.TrimSpace(first.Role), "system") {
+				return body // 已是 system（或首条结构异常），原样透传
+			}
+			msgs = append([]json.RawMessage{sysMsg}, msgs...)
+			out, err := json.Marshal(msgs)
+			if err != nil {
+				return body
+			}
+			obj["messages"] = out
+		}
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
 }
