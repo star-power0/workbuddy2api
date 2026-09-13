@@ -218,6 +218,87 @@ func TestChatStreamWireBodySanitizeDisabled(t *testing.T) {
 	}
 }
 
+// —— 9-13 风控升级新增指纹（对照上游 HEAD）——
+
+// Codex instructions 首段：Codex CLI, → Codex CLI tool,。
+func TestCodexFirstParagraphRewritten(t *testing.T) {
+	in := "You are a coding agent running in the Codex CLI, a terminal-based coding assistant."
+	out := sanitizeText(in)
+	if strings.Contains(out, "Codex CLI,") {
+		t.Errorf("codex first paragraph not rewritten: %q", out)
+	}
+	if !strings.Contains(out, "Codex CLI tool,") {
+		t.Errorf("replacement missing: %q", out)
+	}
+}
+
+// Claude 反馈句（整句带 anthropics 仓库链接才拦）：give→provide 一词之差。
+func TestFeedbackSentenceRewritten(t *testing.T) {
+	in := "To give feedback, users should report the issue at https://github.com/anthropics/claude-code/issues"
+	out := sanitizeText(in)
+	if strings.Contains(out, "To give feedback") {
+		t.Errorf("feedback sentence not rewritten: %q", out)
+	}
+	if !strings.Contains(out, "To provide feedback") {
+		t.Errorf("replacement missing: %q", out)
+	}
+}
+
+// 裸数字 11128 反探测：code=11128 / 裸 11128 / 中文语境全改写为 11-128。
+func TestBare11128Rewritten(t *testing.T) {
+	for _, in := range []string{"error code=11128", "11128", "错误码 11128"} {
+		out := sanitizeText(in)
+		if strings.Contains(out, "11128") {
+			t.Errorf("bare 11128 not rewritten: %q -> %q", in, out)
+		}
+		if !strings.Contains(out, "11-128") {
+			t.Errorf("expected 11-128 in %q", out)
+		}
+	}
+}
+
+// 相邻错误码不误伤：11148/11101/99999 原样保留。
+func TestAdjacentErrorCodesNotTouched(t *testing.T) {
+	in := "codes 11148 11101 99999"
+	if out := sanitizeText(in); out != in {
+		t.Errorf("adjacent codes should be untouched: %q -> %q", in, out)
+	}
+}
+
+// 身份句桌面版变体（逗号接 Agent SDK）：匹配串去结尾标点后应一并覆盖。
+func TestDesktopCommaVariantRewritten(t *testing.T) {
+	in := "You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK."
+	out := sanitizeText(in)
+	if !strings.Contains(out, "official CLI tool for Claude, running within") {
+		t.Errorf("desktop comma variant not rewritten: %q", out)
+	}
+}
+
+// tool_calls 盲区：content 为 null 的工具调用轮，arguments 里的指纹也要净化。
+func TestToolCallsArgumentsSanitized(t *testing.T) {
+	msgs := []any{
+		map[string]any{
+			"role":    "assistant",
+			"content": nil,
+			"tool_calls": []any{
+				map[string]any{
+					"function": map[string]any{
+						"name":      "Write",
+						"arguments": `{"path":"a.go","content":"` + ccIdentity + `"}`,
+					},
+				},
+			},
+		},
+	}
+	if !sanitizeMessages(msgs) {
+		t.Fatal("expected change on tool_calls arguments")
+	}
+	args := msgs[0].(map[string]any)["tool_calls"].([]any)[0].(map[string]any)["function"].(map[string]any)["arguments"].(string)
+	if strings.Contains(args, ccIdentity) {
+		t.Errorf("tool arguments fingerprint remains: %q", args)
+	}
+}
+
 // newTestUpstream 起一个假上游并捕获请求。
 func newTestUpstream(t *testing.T, h http.HandlerFunc) *httptest.Server {
 	t.Helper()

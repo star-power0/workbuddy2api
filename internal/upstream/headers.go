@@ -9,7 +9,10 @@ import (
 )
 
 const (
-	clientUA            = "CLI/2.63.2 CodeBuddy/2.63.2"
+	// clientUA 对齐官方 WorkBuddy Desktop 三段式 UA：
+	// 旧值 CLI/2.63.2 CodeBuddy/2.63.2 已被上游风控拉黑（逐字 UA 黑名单，
+	// 命中即 400 code=11128）。国际站官方客户端同为 WorkBuddy 品牌，两区共用。
+	clientUA            = "WorkBuddy/5.5.4 WorkBuddy/5.5.4 CLI/2.137.1"
 	originRefererCN     = "https://www.codebuddy.cn"
 	originRefererGlobal = "https://www.workbuddy.ai"
 )

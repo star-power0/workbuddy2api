@@ -1,5 +1,49 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-09-13 · v13：风控指纹全量同步（上游 9-13 11128 拦截应对）
+
+### 背景
+- 上游腾讯 CodeBuddy 9-12~9-13 升级风控：按请求内容**逐字指纹**精确拦截非官方
+  客户端（HTTP 400 code=11128 "Illegal API invocation from an unapproved channel"，
+  改一词即过、重试无解）。上游 Sliverkiss/workbuddy2api 9-13 一天 15 提交应对，
+  11128 相关 issue（#25/#36/#39/#54）全部关闭。
+- 本仓库基线停在 9-12 02:00（风控生效前一刻），三处防线全缺；9-12 02:07 后
+  未使用故未中招，但启用即挂。
+
+### 修复（对照上游 HEAD 254b2cf）
+- `internal/upstream/headers.go`：UA `CLI/2.63.2 CodeBuddy/2.63.2` → 官方桌面端
+  三段式 `WorkBuddy/5.5.4 WorkBuddy/5.5.4 CLI/2.137.1`。旧 UA 已被上游 #54 拉黑；
+  国际站官方客户端同为 WorkBuddy 品牌，cn/global 共用一常量两区同享。
+- `internal/upstream/sanitize.go`：全量同步上游指纹表——
+  - 新增 Codex instructions 首段改写（`Codex CLI,` → `Codex CLI tool,`）；
+  - 新增 Claude 反馈句改写（整句含 anthropics 仓库链接才拦，give→provide 一词之差）；
+  - 新增**裸数字 11128 反探测**：错误码本身出现在请求体即整单拦截，改写为 `11-128`；
+  - 身份句匹配串去结尾标点：CLI 版句号收尾、桌面版逗号接 Agent SDK 两种形态一并覆盖
+    （旧版带句号只匹配前者，桌面变体漏网）；
+  - **tool_calls 净化盲区**：`content: null` 的工具调用轮此前整条跳过，
+    `tool_calls[].function.arguments`（字符串化 JSON）里的指纹现一并净化。
+- `internal/upstream/payload.go`：新增 `normalizeRoles`——`developer` role 归一为
+  `system`（上游 role 白名单校验，developer 命中即 11128；Codex/Cursor 等新客户端
+  用它承载 system 级指令）。协议兼容非内容脱敏，与 sanitize 开关解耦
+  （sanitize=false 也归一），接入点与上游一致（normalizeToolChoice 之后）。
+- intl 魔改零改动（`Region()`/`ChatBaseGlobal`/region-key 隔离原样）。
+- 上游可选增强未移植：`X-Device-Token`（Turing Shield 设备风控头，静态近似）、
+  `X-IDE-*`/`X-Agent-Purpose` 归属头、`client_name`/UA 版本可配——默认不激活、
+  对修 11128 无必要；风控再收紧（尤其设备指纹方向）时回上游摘取。
+
+### 测试
+- 新增 7 个回归用例：Codex 首段 / 反馈句 / 裸 11128（code= 形态）/ 相邻错误码
+  不误伤（11148/11101/99999）/ 桌面版逗号变体 / tool_calls arguments 盲区 /
+  normalizeRoles（sanitize=false 下仍归一）。
+- `go test ./... -count=1` 全绿，`go vet` 干净。
+
+### 验证（双区真机）
+- 构造集齐四类触发指纹的请求（桌面版身份句逗号变体 + 反馈句 + Codex 首段 +
+  裸 11128）打两区：
+  - CN key + deepseek-v4.1-flash → **200**（uid <uid>）回复「穿透成功」；
+  - INTL key + deepseek-v4.1-flash → **200**（uid <uid>）回复「穿透成功」。
+- request-log 落盘确认两笔 200 分属两号；healthz 2/2 健康，watchdog 守护正常。
+
 ## 2026-09-12 · v12.1：国际站首条 system 自动兜底（修复 DSH 503）
 
 ### 缺陷

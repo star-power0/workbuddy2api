@@ -109,3 +109,23 @@ func TestPrepareBodyOptWithEfforts(t *testing.T) {
 		})
 	}
 }
+
+// normalizeRoles：developer → system 归一（上游 role 白名单校验，developer 命中即 400 code=11128）。
+// 与 sanitize 解耦：sanitize=false 也必须归一（协议兼容，非内容脱敏）。
+func TestNormalizeRolesDeveloperToSystem(t *testing.T) {
+	body := []byte(`{"model":"m","messages":[` +
+		`{"role":"developer","content":"instr"},` +
+		`{"role":"user","content":"hi"}]}`)
+	out := PrepareBodyOpt(body, false)
+	var obj map[string]any
+	if err := json.Unmarshal(out, &obj); err != nil {
+		t.Fatal(err)
+	}
+	msgs := obj["messages"].([]any)
+	if got := msgs[0].(map[string]any)["role"]; got != "system" {
+		t.Errorf("developer not normalized: %v", got)
+	}
+	if got := msgs[1].(map[string]any)["role"]; got != "user" {
+		t.Errorf("other roles must be untouched: %v", got)
+	}
+}
