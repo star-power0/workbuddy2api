@@ -455,6 +455,11 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
+			// 请求级统计：与下方正常路径一致地记一行表格日志 + /admin 请求日志。
+			// 注意 body 已被截断、无法解析 model，st 以空 body 构造（model 记为 "-"）。
+			st := newChatStat(time.Now(), nil, false)
+			defer st.done()
+			st.status = http.StatusRequestEntityTooLarge
 			// 显式落一行 stderr：旧行为下这类请求完全静默，是排查时最大的盲区。
 			log.Printf("chat: request body over limit (%d bytes) - rejected 413", mbe.Limit)
 			writeOpenAIError(w, http.StatusRequestEntityTooLarge, "request_too_large",

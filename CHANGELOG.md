@@ -1,5 +1,36 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-09-18 · v16.1：413 可观测性补齐 + 生产重启生效
+
+### 背景
+- v16 修复在 20:19 重启后首次在生产生效。重启后复查发现一处**遗漏**。
+
+### 遗漏：超限请求未进请求日志
+- v16 的 413 分支在 `newChatStat` / `st.done()` **之前** return，导致超限请求
+  **不进** `/admin` 请求日志与 stdout 表格日志，只在 stderr 留一行。
+- 影响：`/admin` 上看不到任何 413 记录，排查「用户说贴图就报错」时仍缺关键一环。
+- 修复：该分支内补建 `chatStat` 并 `defer st.done()`，与正常路径一致记账
+  （body 已截断无法解析 model，故以空 body 构造，model 列记 `-`）。
+- 回归测试强化：`TestChatBodyOverLimitReturns413` 新增断言——413 必须出现在
+  `recentRequests()` 中。该断言在修复前**确实失败**（已实测），修复后通过。
+
+### 测试环境注意
+- `recordRequest` 在 `chatLogEnabled=false` 时直接 return，而 `TestMain` 默认关闭它。
+  故该断言须用既有 `withChatLog(t)` 辅助函数、且必须在 `ServeHTTP` **之前**开启，
+  否则断言无效。已在测试内注明。
+
+### 生产重启与验证（两次，均为 watchdog 自动拉起）
+| 时间 | pid | 目的 |
+|---|---|---|
+| 20:19:40 | 44876 | v16 首次生效 |
+| 20:23:02 | 34468 | v16.1 生效 |
+
+- 重启方式：`Stop-Process` 杀旧进程 → watchdog 3s 内以新二进制自动拉起（日志有据）。
+- 生产实测（8091）：8,388,609 字节 → 200；33,554,432 → 200；33,554,433 → **413**。
+- 真实场景：6 张真实截图（body 9.13 MiB，v16 前报 `400 model is required`）→ **200**，正确回答「6」。
+- 413 现同时出现在三处：stderr、stdout 表格日志、`/admin` 请求日志（`seq=6 status=413`）。
+- `workbuddy-proxy.exe.old` 重启后解锁并已删除；`git status` 干净。
+
 ## 2026-09-18 · 文档整理与一致性修正（无代码行为变更）
 
 ### 背景

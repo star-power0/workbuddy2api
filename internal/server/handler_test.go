@@ -344,6 +344,9 @@ func TestChatHardCreditCooldownUntilNextDay4AM(t *testing.T) {
 // 明确的 413，而不是旧行为下 LimitReader 静默截断后伪装成 model 缺失
 // （曾导致 403 model_not_allowed / 400 model is required 的误导性报错）。
 func TestChatBodyOverLimitReturns413(t *testing.T) {
+	// recordRequest 在 chatLogEnabled=false（TestMain 默认）时直接 return，
+	// 故须在 ServeHTTP 之前开启，才能断言 413 落进请求日志。
+	withChatLog(t)
 	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
 		return 200, sseOK, true
 	})
@@ -375,6 +378,18 @@ func TestChatBodyOverLimitReturns413(t *testing.T) {
 	// 关键回归点：绝不能退化成 model 相关报错。
 	if strings.Contains(rec.Body.String(), "model") {
 		t.Errorf("over-limit body must not be reported as a model error: %s", rec.Body)
+	}
+	// 可观测性回归点：413 必须与正常路径一样落进 /admin 请求日志，
+	// 否则超限请求在请求日志里完全不可见（曾漏记）。
+	found := false
+	for _, r := range recentRequests(reqlogCapacity) {
+		if r.Status == http.StatusRequestEntityTooLarge {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("413 must be recorded in the request log (recentRequests)")
 	}
 }
 
