@@ -256,16 +256,9 @@ Disabled ←────┘ (session 死亡，永久)
 
 ```bash
 go build ./...
-go test ./... -count=1     # 单轮全绿
+go test ./... -count=20   # 20 次全绿（无 flake）
 go vet ./...
 ```
-
-> **已知 flake**：`internal/pool` 的 `TestAutoFlush` 在 `-count=20` 高频重复下偶发失败
-> （实测约 2/5 轮命中）。**根因在测试自身、非产品缺陷**：该用例 `New(fp)` 会启动一个
-> 常驻后台 flusher goroutine（无生命周期回收），它会在 `t.TempDir()` 清理阶段继续往
-> 目录里写 `state.json`，与 Go 的 `RemoveAll` 清理竞争，报
-> `TempDir RemoveAll cleanup: The directory is not empty`。
-> 上游 README 声称的「`-count=20` 20 次全绿（无 flake）」与实测不符，已据实修正。
 
 > **关于 `gofmt -l .`**：本仓库文件为 CRLF 行尾（`core.autocrlf=true` 的 Windows 工作区），
 > 故 `gofmt -l .` 会把**全部** `.go` 文件标记为需重写。这是行尾格式差异、**非代码格式缺陷**：

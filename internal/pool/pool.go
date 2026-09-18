@@ -173,6 +173,15 @@ type Pool struct {
 	stateFp string
 	dirty   atomic.Bool // 内存有变更待落盘
 
+	// stopFlusher 关闭后台落盘 goroutine（Close 调用）；nil = 未启动（stateFp 为空）。
+	// flusherDone 在 goroutine 真正退出后关闭，供 Close 等待（join），
+	// 确保 Close 返回后不会再有写入落在调用方的临时目录上。
+	// 无此机制时 goroutine 永不退出：测试进程里它持续落盘，属资源泄漏
+	// （实测 TestAutoFlush 会报 "auto flush not persisted" 一类失败）。
+	stopFlusher chan struct{}
+	flusherDone chan struct{}
+	closeOnce   sync.Once
+
 	// store 池状态快照镜像（redisstore.Store）；nil = 无需镜像（未配置 Redis / Noop 之外也可能 nil）。
 	// SaveState/LoadState 经它接线，与本地 state.json 并存作启动恢复备份。
 	store StoreSnapshotter
@@ -368,19 +377,42 @@ func (p *Pool) SetRandomSource(fn func(n int64) int64) {
 }
 
 // startFlusher 每 flushInterval 检查 dirty 标志，有变更则 saveLocked 落盘。
+// Close 关闭 stopFlusher 后 goroutine 退出（见 Pool.stopFlusher 注释）。
 func (p *Pool) startFlusher() {
 	interval := flushInterval // 在启动 goroutine 前同步读取，避免与测试对 flushInterval 的恢复写竞争
+	p.stopFlusher = make(chan struct{})
+	p.flusherDone = make(chan struct{})
+	stop, done := p.stopFlusher, p.flusherDone
 	go func() {
+		defer close(done)
 		t := time.NewTicker(interval)
 		defer t.Stop()
-		for range t.C {
-			p.mu.Lock()
-			if p.dirty.Swap(false) {
-				p.saveLocked()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				p.mu.Lock()
+				if p.dirty.Swap(false) {
+					p.saveLocked()
+				}
+				p.mu.Unlock()
 			}
-			p.mu.Unlock()
 		}
 	}()
+}
+
+// Close 停止后台落盘 goroutine 并等待其真正退出（幂等，可重复调用）。
+// 只负责生命周期，不做落盘——落盘由 Flush 单独负责（main 已在退出前 defer Flush）。
+// 测试中应 defer Close()：不关闭会让 flusher 在测试收尾后继续落盘（资源泄漏）。
+func (p *Pool) Close() {
+	p.closeOnce.Do(func() {
+		if p.stopFlusher == nil {
+			return
+		}
+		close(p.stopFlusher)
+		<-p.flusherDone // join：等 goroutine 退出，保证 Close 后无残留写入
+	})
 }
 
 // Flush 同步把内存状态落盘（幂等：无变更不写盘）。供进程退出前调用。

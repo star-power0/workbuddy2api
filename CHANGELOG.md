@@ -1,5 +1,44 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-09-18 · v17：测试 flake 根治（Pool 生命周期 + Windows 临时目录竞态）
+
+### 背景
+- 上一轮体检发现 `TestAutoFlush` 偶发失败，使 README 的「`-count=20` 全绿」不成立。
+- 维护者批准修复。实测确认**根因有两层**，逐一处理。
+
+### 第一层：flusher goroutine 无生命周期（资源泄漏）
+- `New(非空路径)` 启动后台落盘 goroutine，**永不退出**：测试收尾后仍在落盘。
+- 修复：给 `Pool` 加 `Close()`——关闭 stop channel 并 **join**（等 goroutine 真正退出）。
+  只负责生命周期、不做落盘（落盘仍由 `Flush` 单独负责，`main` 已 `defer Flush`）。
+- 测试侧新增 `newPoolT(t, fp)` 辅助函数，建池即 `t.Cleanup(p.Close)`；
+  `pool_test.go` 中 24 处 `New(非空路径)` 全部改用它（`New("")` 不起 goroutine，无需改）。
+- 同时修掉 `TestAutoFlush` 的一处真实竞态：原实现只等「文件出现」，
+  但 flusher 可能在 `Add` 与 `SetCredits` 之间先落一版 `credits=0`，
+  导致 `p2` 读到旧值。改为轮询等待**内容含 `"credits": 77`**。
+  并在建 `p2` 前先 `p.Close()`——否则两个池并发对同一文件 tmp+rename。
+
+### 第二层：Windows 上 `t.TempDir()` 的 pending-delete 竞态（与项目代码无关）
+- 修完第一层后仍有残留失败，实测**完全不含本包代码的对照实验同样复现**：
+  - 纯 `os.WriteFile(.tmp)` + `os.Rename` 循环 → 约 2/300 失败；
+  - 后台 goroutine 每 20ms 落盘 + join → 2/300 失败；
+  - 而纯「写一个文件就返回」→ 0/400。
+- 机制：Windows 上 rename/write 后文件句柄可能短暂处于 pending-delete，
+  Go 的 `t.TempDir()` 清理只做**一次** `RemoveAll`，撞上即报
+  `unlinkat ...: The directory is not empty`。属文件系统行为，非本包缺陷。
+- 修复：测试改用自管临时目录 `stateTempDir(t)`——`os.MkdirTemp` + **带重试的清理**
+  （20 次 × 20ms）。实测重试方案 **0/500** 失败。
+  `pool_test.go` 中 16 处 `t.TempDir()`（落盘类测试）改为 `stateTempDir(t)`。
+
+### 验证（均实测）
+| 项目 | 修复前 | 修复后 |
+|---|---|---|
+| `TestAutoFlush` `-count=300` | 3~7 次失败 | **0 次** |
+| `go test ./... -count=20` 连跑 6 轮 | 5 轮中 2 轮失败 | **6 轮全绿** |
+| `go test ./... -count=50` 连跑 3 轮 | — | **3 轮全绿** |
+| `go build` / `go vet` | 干净 | 干净 |
+
+- README 的测试指令恢复为 `-count=20  # 20 次全绿（无 flake）`，该声明现已成立。
+
 ## 2026-09-18 · v16.1：413 可观测性补齐 + 生产重启生效
 
 ### 背景
@@ -57,8 +96,10 @@
   （`startFlusher`，无生命周期回收），它在 `t.TempDir()` 清理阶段继续往目录写 `state.json`，
   与 Go 的 `RemoveAll` 竞争。产品侧 `saveLocked` 用 `tmp + Rename` 原子落盘，无问题。
 - README 已据实修正为「已知 flake + 根因说明」，不再宣称「20 次全绿」。
+  （**后续：v17 已彻底修复该 flake，README 声明已恢复**。）
 - **未修该测试**：属上游自带用例、本次任务是文档整理，且修它需给 `Pool` 加生命周期
   （`Close`/`stopFlusher`）——超出「文档整理」范围，留待维护者定夺。
+  （**后续：维护者批准后已在 v17 修复**，见上方 v17 条目。）
 
 ### 修正 3：`config.example.json` 与 `README` 样例失同步
 - README 第 92 行自称「权威字段定义见 config.example.json……下方样例与之保持一致」，但实测：
@@ -88,6 +129,7 @@
 ### 未改动项（刻意）
 - `sync-auths.sh`：上游自带、与本机无关 → 保留。
 - `TestAutoFlush`：上游自带 flake → 只记录不修（需动 `Pool` 生命周期，超出范围）。
+  （**后续：v17 已修**。）
 - 33 个 `.go` 文件的 CRLF：`core.autocrlf=true` 的工作区行为 → 不动（改动会污染全仓 diff）。
 
 ### 验证

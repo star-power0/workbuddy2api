@@ -21,6 +21,42 @@ func withNoPickGap(t *testing.T) {
 	t.Cleanup(func() { minPickGap = old })
 }
 
+// newPoolT 建池并登记 t.Cleanup(p.Close)：关闭后台 flusher goroutine。
+// 必须用它替代裸 New(非空路径)——否则 flusher 在测试收尾后仍持续落盘（资源泄漏），
+// 会污染同文件的其他用例并造成偶发失败。
+func newPoolT(t *testing.T, stateFp string) *Pool {
+	t.Helper()
+	p := New(stateFp)
+	t.Cleanup(p.Close)
+	return p
+}
+
+// stateTempDir 返回一个用于落盘测试的临时目录，并登记带重试的清理。
+//
+// 为何不用 t.TempDir()：Windows 上 os.Rename/os.WriteFile 之后，文件句柄可能
+// 仍处于 pending-delete 状态，Go 的 t.TempDir() 清理只做一次 RemoveAll，
+// 会偶发 "unlinkat ...: The directory is not empty"（实测：纯 tmp+rename 循环
+// 约 2/300；完全不涉及本包的对照实验同样复现）。重试可稳定消除（实测 0/500）。
+// 该竞态属 Windows 文件系统行为，与本包代码无关。
+func stateTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "pooltest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		var rmErr error
+		for i := 0; i < 20; i++ {
+			if rmErr = os.RemoveAll(dir); rmErr == nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Logf("stateTempDir cleanup gave up: %v", rmErr)
+	})
+	return dir
+}
+
 func TestPickHighestCredits(t *testing.T) {
 	withNoPickGap(t)
 	// 三因子加权（credits 比例×10 + 闲置 + 成功率）：积分悬殊时高积分账号应被多数选中，
@@ -310,13 +346,13 @@ func TestPickLRUFallbackWhenTopAllRecentlyUsed(t *testing.T) {
 }
 
 func TestCooldownPersists(t *testing.T) {
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.Add(&auth.Auth{UID: "u1"})
 	p.Cooldown("u1", CoolHard, time.Hour, "余额不足")
 	p.Flush() // 状态变更走 dirty 标志，落盘由 Flush / 后台 goroutine 负责
-	p2 := New(fp)
+	p2 := newPoolT(t, fp)
 	p2.Add(&auth.Auth{UID: "u1"})
 	st, ok := p2.Status("u1")
 	if !ok || !st.Cooling || st.Reason != "余额不足" {
@@ -325,13 +361,13 @@ func TestCooldownPersists(t *testing.T) {
 }
 
 func TestDisablePersists(t *testing.T) {
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.Add(&auth.Auth{UID: "u1"})
 	p.Disable("u1", "12153 session dead")
 	p.Flush()
-	p2 := New(fp)
+	p2 := newPoolT(t, fp)
 	p2.Add(&auth.Auth{UID: "u1"})
 	if p2.Pick() != nil {
 		t.Fatal("disabled account picked after reload")
@@ -476,15 +512,15 @@ func TestReenableKeepsBreaker(t *testing.T) {
 }
 
 func TestCoolKindPersistsAcrossReload(t *testing.T) {
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.Add(&auth.Auth{UID: "u1"})
 	p.Cooldown("u1", CoolHard, time.Hour, "余额不足")
 	p.Flush()
 
 	// 旧文件缺新字段时零值 → 冷却应仍工作（向后兼容）。
-	p2 := New(fp)
+	p2 := newPoolT(t, fp)
 	p2.Add(&auth.Auth{UID: "u1"})
 	st, ok := p2.Status("u1")
 	if !ok || !st.Cooling {
@@ -496,9 +532,9 @@ func TestCoolKindPersistsAcrossReload(t *testing.T) {
 }
 
 func TestStateRoundTripExtendedFields(t *testing.T) {
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.Add(&auth.Auth{UID: "u1"})
 	p.Cooldown("u1", CoolHard, time.Hour, "余额不足")
 	p.NoteSuccess("u1") // successCount=1，last_success 非零
@@ -521,7 +557,7 @@ func TestStateRoundTripExtendedFields(t *testing.T) {
 	}
 
 	// 重载后字段保留
-	p2 := New(fp)
+	p2 := newPoolT(t, fp)
 	p2.Add(&auth.Auth{UID: "u1"})
 	st, ok := p2.Status("u1")
 	if !ok {
@@ -540,13 +576,13 @@ func TestStateRoundTripExtendedFields(t *testing.T) {
 
 func TestLoadLegacyErrCountMigratesToErrTotal(t *testing.T) {
 	// 迁移测试：旧 state.json 只含 err_count（连续错误）→ 加载后 err_total 正确。
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
 	legacy := `{"accounts":{"u1":{"credits":100,"err_count":7}}}`
 	if err := os.WriteFile(fp, []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.Add(&auth.Auth{UID: "u1"})
 	st, ok := p.Status("u1")
 	if !ok {
@@ -560,7 +596,7 @@ func TestLoadLegacyErrCountMigratesToErrTotal(t *testing.T) {
 	if err := os.WriteFile(fp, []byte(both), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p2 := New(fp)
+	p2 := newPoolT(t, fp)
 	p2.Add(&auth.Auth{UID: "u1"})
 	if st2, _ := p2.Status("u1"); st2.ErrTotal != 9 {
 		t.Errorf("err_total=%d want 9 (new field wins over legacy)", st2.ErrTotal)
@@ -641,13 +677,13 @@ func TestCooldownUntilTomorrow4AM(t *testing.T) {
 }
 
 func TestCooldownUntilTomorrow4AMPersists(t *testing.T) {
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.Add(&auth.Auth{UID: "u1"})
 	p.CooldownUntilTomorrow4AM("u1", "余额不足")
 	p.Flush()
-	p2 := New(fp)
+	p2 := newPoolT(t, fp)
 	p2.Add(&auth.Auth{UID: "u1"})
 	st, ok := p2.Status("u1")
 	if !ok || st.Until.Hour() != 4 || st.Reason != "余额不足" {
@@ -696,13 +732,13 @@ func TestRemoveMissingFromDir(t *testing.T) {
 }
 
 func TestFlushPersistsCredits(t *testing.T) {
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.Add(&auth.Auth{UID: "u1"})
 	p.SetCredits("u1", 42)
 	p.Flush()
-	p2 := New(fp)
+	p2 := newPoolT(t, fp)
 	p2.Add(&auth.Auth{UID: "u1"})
 	st, ok := p2.Status("u1")
 	if !ok || st.Credits != 42 {
@@ -715,23 +751,32 @@ func TestAutoFlush(t *testing.T) {
 	flushInterval = 20 * time.Millisecond
 	defer func() { flushInterval = old }()
 
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.Add(&auth.Auth{UID: "u1"})
 	p.SetCredits("u1", 77)
 
+	// 轮询直到落盘内容确实含 credits 77：只等"文件出现"不够——flusher 可能在
+	// Add 与 SetCredits 之间先落一版 credits=0，文件提前出现会让 p2 读到旧值。
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if _, err := os.Stat(fp); err == nil {
+		if raw, err := os.ReadFile(fp); err == nil && strings.Contains(string(raw), `"credits": 77`) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("state.json not written by background flusher")
+			t.Fatal("state.json not flushed with credits 77 by background flusher")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	p2 := New(fp)
+
+	// 关键：必须在建 p2 之前停掉 p 的 flusher。
+	// 否则两个池并发对同一 state.json 做 tmp+rename，Windows 上会留下尚未释放
+	// 句柄的 .tmp，与 t.TempDir() 清理竞争，偶发
+	// "TempDir RemoveAll cleanup: The directory is not empty"。
+	p.Close()
+
+	p2 := newPoolT(t, fp)
 	p2.Add(&auth.Auth{UID: "u1"})
 	st, ok := p2.Status("u1")
 	if !ok || st.Credits != 77 {
@@ -740,9 +785,9 @@ func TestAutoFlush(t *testing.T) {
 }
 
 func TestFlushIdempotentWhenClean(t *testing.T) {
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.Add(&auth.Auth{UID: "u1"})
 	p.Flush() // 无 dirty，不应写盘
 	if _, err := os.Stat(fp); !os.IsNotExist(err) {
@@ -753,12 +798,12 @@ func TestFlushIdempotentWhenClean(t *testing.T) {
 func TestSaveFailureRecordedAndRecovers(t *testing.T) {
 	// stateFp 的父路径是一个普通文件（非目录）→ MkdirAll/WriteFile 必失败，
 	// root 也不可绕过，可靠地触发落盘失败路径。
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	block := filepath.Join(dir, "block")
 	if err := os.WriteFile(block, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p := New(filepath.Join(block, "state.json"))
+	p := newPoolT(t, filepath.Join(block, "state.json"))
 	p.Add(&auth.Auth{UID: "u1"})
 	p.SetCredits("u1", 42)
 	p.Flush()
@@ -767,8 +812,8 @@ func TestSaveFailureRecordedAndRecovers(t *testing.T) {
 	}
 
 	// 换回可写目录 → 成功后 persistFails 归零（恢复日志由零值门槛触发）。
-	good := filepath.Join(t.TempDir(), "state.json")
-	p2 := New(good)
+	good := filepath.Join(stateTempDir(t), "state.json")
+	p2 := newPoolT(t, good)
 	p2.Add(&auth.Auth{UID: "u1"})
 	p2.SetCredits("u1", 42)
 	p2.Flush()
@@ -1148,13 +1193,13 @@ func TestInFlightCountNotExceedLimit(t *testing.T) {
 
 func TestLoadLegacyStateFile(t *testing.T) {
 	// 旧 state.json 只含 credits/until/disabled 等老字段，缺熔断/在途/成功率新字段。
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
 	legacy := `{"accounts":{"legacy":{"credits":123,"until":"2027-01-01T04:00:00+08:00","cool_kind":1,"reason":"余额不足"}}}`
 	if err := os.WriteFile(fp, []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.Add(&auth.Auth{UID: "legacy"})
 	st, ok := p.Status("legacy")
 	if !ok {
@@ -1197,9 +1242,9 @@ func (m *memStore) LoadState() ([]byte, bool) {
 
 func TestSaveMirrorsSnapshot(t *testing.T) {
 	// Flush 落盘时同步 fire-and-forget SaveState（带 saved_at）。
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
-	p := New(fp)
+	p := newPoolT(t, fp)
 	ms := &memStore{}
 	p.SetStore(ms)
 	p.Add(&auth.Auth{UID: "u1"})
@@ -1218,7 +1263,7 @@ func TestSaveMirrorsSnapshot(t *testing.T) {
 
 func TestRestoreUsesRedisWhenNewer(t *testing.T) {
 	// Redis 快照比本地 state.json 新 → 采用 Redis。
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
 	// 本地较旧
 	if err := os.WriteFile(fp, []byte(`{"accounts":{"u1":{"credits":1}}}`), 0o600); err != nil {
@@ -1232,7 +1277,7 @@ func TestRestoreUsesRedisWhenNewer(t *testing.T) {
 	ms := &memStore{loadOK: true}
 	snap := snapshot{stateFile: stateFile{Accounts: map[string]stateAccount{"u1": {Credits: 999}}}, SavedAt: time.Now()}
 	ms.loadData, _ = json.Marshal(snap)
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.SetStore(ms)
 	p.RestoreFromSnapshot()
 	st, ok := p.Status("u1")
@@ -1243,7 +1288,7 @@ func TestRestoreUsesRedisWhenNewer(t *testing.T) {
 
 func TestRestoreUsesLocalWhenNewer(t *testing.T) {
 	// 本地 state.json 比 Redis 快照新 → 本地优先。
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
 	if err := os.WriteFile(fp, []byte(`{"accounts":{"u1":{"credits":77}}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -1251,7 +1296,7 @@ func TestRestoreUsesLocalWhenNewer(t *testing.T) {
 	ms := &memStore{loadOK: true}
 	snap := snapshot{stateFile: stateFile{Accounts: map[string]stateAccount{"u1": {Credits: 999}}}, SavedAt: time.Now().Add(-time.Hour)}
 	ms.loadData, _ = json.Marshal(snap)
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.SetStore(ms)
 	p.RestoreFromSnapshot()
 	st, ok := p.Status("u1")
@@ -1262,13 +1307,13 @@ func TestRestoreUsesLocalWhenNewer(t *testing.T) {
 
 func TestRestoreNoRedisUsesLocal(t *testing.T) {
 	// 无 Redis 快照 → 本地优先。
-	dir := t.TempDir()
+	dir := stateTempDir(t)
 	fp := filepath.Join(dir, "state.json")
 	if err := os.WriteFile(fp, []byte(`{"accounts":{"u1":{"credits":55}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ms := &memStore{loadOK: false}
-	p := New(fp)
+	p := newPoolT(t, fp)
 	p.SetStore(ms)
 	p.RestoreFromSnapshot()
 	st, ok := p.Status("u1")
