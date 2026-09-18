@@ -1,5 +1,69 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-09-18 · 文档整理与一致性修正（无代码行为变更）
+
+### 背景
+- 维护者要求「整理一下文档代码，确认没问题提交 git」。做了一次全量体检。
+
+### 体检结论（实测）
+| 项 | 结果 |
+|---|---|
+| `go build ./...` | ✅ 干净 |
+| `go vet ./...` | ✅ 干净 |
+| `go test ./... -count=1` | ✅ 10 包全 ok |
+| `gofmt -l .` | ⚠️ 标记全部 33 个 `.go` 文件——**行尾差异，非代码缺陷**（见下） |
+| `go test ./... -count=20` | ❌ **pool 包偶发失败**（README 声称「全绿」与事实不符） |
+
+### 修正 1：`gofmt -l .` 全量报警的真相
+- 本仓库 blob 实际存储 **CRLF**（`git cat-file blob` 实测 CR=LF），叠加 `core.autocrlf=true`。
+- 实测：把任一文件转成 LF 后 `gofmt -l` **即为空** → 证明报警纯粹来自行尾，非格式缺陷。
+- README 原写「`gofmt -l .` 应为空」，与 Windows 工作区事实矛盾，已改为据实说明。
+
+### 修正 2：README 声称 `-count=20` 全绿，实测为假
+- 实测连续 5 轮 `go test ./internal/pool/ -count=20`，**第 1、4 轮 FAIL**（约 2/5 命中）。
+- 失败用例：`TestAutoFlush`，报 `TempDir RemoveAll cleanup: The directory is not empty`。
+- **根因在测试自身，非产品缺陷**：该用例 `New(fp)` 会启动常驻后台 flusher goroutine
+  （`startFlusher`，无生命周期回收），它在 `t.TempDir()` 清理阶段继续往目录写 `state.json`，
+  与 Go 的 `RemoveAll` 竞争。产品侧 `saveLocked` 用 `tmp + Rename` 原子落盘，无问题。
+- README 已据实修正为「已知 flake + 根因说明」，不再宣称「20 次全绿」。
+- **未修该测试**：属上游自带用例、本次任务是文档整理，且修它需给 `Pool` 加生命周期
+  （`Close`/`stopFlusher`）——超出「文档整理」范围，留待维护者定夺。
+
+### 修正 3：`config.example.json` 与 `README` 样例失同步
+- README 第 92 行自称「权威字段定义见 config.example.json……下方样例与之保持一致」，但实测：
+  - README 样例 `region: "cn"`，example 为 `"all"`（28b3abe 只改了 example，漏改 README）；
+  - 两者**均缺** `model_allowlist` 与 `region_keys` 两个 v9/v11 新增键
+    （`config.go` 已定义、真实 `config.json` 已使用）。
+- 修正：example 补齐两键（`model_allowlist: []` / `region_keys: {cn,global}`），
+  README 样例同步，两者现已**逐键逐值一致**（脚本复核通过）。
+
+### 修正 4：`/admin` 端点未文档化
+- README「API 端点」表只列了 4 个公开端点，**漏掉全部 7 个 `/admin` 端点**。
+- 已补 `/admin` 控制台端点表，并注明鉴权分层：`GET /admin` 与读接口无鉴权、
+  写接口要 Bearer（设计理由：只绑 127.0.0.1，首屏需自动回填 key）。
+
+### 修正 5：其他文档陈旧项
+- 部署卡日期 `2026-09-12` → `2026-09-18`；「已知问题」由 v11 更新为 v16。
+- 部署卡新增「请求体上限 32 MiB」一行。
+- 「稳定性设计」补「请求体上限」条目，并写明**勿改回 `io.LimitReader`** 的告警（v16 教训）。
+- 「代码结构」补齐 `redisstore/`、`session/` 两个包，`pool/` 补「熔断」。
+- 标注 `scripts/sync-auths.sh` 为上游自带、依赖 Docker+CPA 容器，本机原生部署用不上
+  （**保留不删**：上游文件、非本次引入，遵循外科手术原则）。
+- 新增测试指令 `-count=1` 与上述 flake / gofmt 说明。
+
+### 修正 6：`admin.go` 重复注释行
+- `registerAdmin` 上方同一行注释重复两次（f452968 引入），删去重复的一条。
+
+### 未改动项（刻意）
+- `sync-auths.sh`：上游自带、与本机无关 → 保留。
+- `TestAutoFlush`：上游自带 flake → 只记录不修（需动 `Pool` 生命周期，超出范围）。
+- 33 个 `.go` 文件的 CRLF：`core.autocrlf=true` 的工作区行为 → 不动（改动会污染全仓 diff）。
+
+### 验证
+- `go build ./...`、`go vet ./...`、`go test ./... -count=1`（10 包全 ok）均干净。
+- `config.example.json` JSON 合法性 + 与 README 样例逐键逐值一致（脚本复核）。
+- 生产服务未重启、未受影响（`/healthz` 正常）。
+
 ## 2026-09-18 · v16：请求体 8 MiB 静默截断修复（根因）
 
 ### 背景

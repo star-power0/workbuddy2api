@@ -4,6 +4,11 @@
   "auth_dir": "./auths",
   "state_file": "./data/state.json",
   "region": "all",
+  "model_allowlist": [],
+  "region_keys": {
+    "cn": "",
+    "global": ""
+  },
   "cooldown": {
     "soft_rate": "60s"
   },

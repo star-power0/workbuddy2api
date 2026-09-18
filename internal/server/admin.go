@@ -37,7 +37,6 @@ func maskKey(k string) string {
 }
 
 // registerAdmin 挂载 /admin 相关路由（NewHandler 内调用）。
-// registerAdmin 挂载 /admin 相关路由（NewHandler 内调用）。
 // GET 类 API 不鉴权：服务只绑 127.0.0.1，且首次打开页面时浏览器还没有 key，
 // 放开读接口才能看到状态并自动回填 key；变更类 POST 保留 Bearer 鉴权。
 func (h *Handler) registerAdmin(ext AdminExtras) {

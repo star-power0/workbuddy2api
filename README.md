@@ -2,7 +2,7 @@
 
 > WorkBuddy CN（CodeBuddy / copilot.tencent.com）+ 海外版（workbuddy.ai）的 OpenAI 兼容反向代理，支持 OAuth 登录、多账号双区轮转、工具调用与流式响应。
 
-## 本地部署卡（2026-09-12）
+## 本地部署卡（2026-09-18）
 
 | 项 | 值 |
 |---|---|
@@ -16,7 +16,8 @@
 | 模型 | GLM / DeepSeek / Kimi / MiniMax 等，白名单在 `/admin` 勾选管理 |
 | 积分 | 国内约 699/700，自动签到 09:00 / 21:00（两区各自签到） |
 | 工具调用 | ✅ 完整支持（本机执行，agent 后端可用） |
-| 已知问题 | 详见 CHANGELOG.md（v11：海外接入 / nextDay4AM 修复） |
+| 请求体上限 | **32 MiB**（`handler.go` `maxBodyBytes`）；超限返回 413 `request_too_large` |
+| 已知问题 | 详见 CHANGELOG.md（最新 v16：请求体 8 MiB 静默截断修复） |
 
 ## 功能特性
 
@@ -97,7 +98,12 @@ curl -s http://localhost:7863/v1/chat/completions \
   "api_key": "your-api-key-here",
   "auth_dir": "./auths",
   "state_file": "./data/state.json",
-  "region": "cn",
+  "region": "all",
+  "model_allowlist": [],
+  "region_keys": {
+    "cn": "",
+    "global": ""
+  },
   "cooldown": {
     "soft_rate": "60s"
   },
@@ -202,6 +208,9 @@ Disabled ←────┘ (session 死亡，永久)
 | `/admin` 控制台 | 积分查询 / 批量签到 / 白名单 / 请求日志（已内置，替代 signin.sh、credit.sh） |
 
 > 上游自带的 `login.sh` / `signin.sh` / `credit.sh` 为 bash 脚本，Windows 本地部署已移除，功能由上表覆盖。
+>
+> `scripts/sync-auths.sh` 同为上游自带（依赖 Docker + `cpa-manager-plus` 容器从容器内拷 auth），
+> 本机为原生 Windows 部署、无 Docker，**该脚本在本机用不上**，保留仅为与上游同步。
 
 ## API 端点
 
@@ -212,9 +221,28 @@ Disabled ←────┘ (session 死亡，永久)
 | `GET /status` | Bearer | 账号状态汇总（total/healthy/cooling/disabled + 每账号详情） |
 | `GET /healthz` | 无 | 健康检查（无健康账号时 503） |
 
+### `/admin` 控制台端点
+
+页面 `GET /admin` 为纯静态壳，**无鉴权**；`/admin/api/*` 中**读接口无鉴权、写接口要 Bearer**
+（设计理由：服务只绑 `127.0.0.1`，且首次打开页面时浏览器尚无 key，放开读接口才能自动回填 key）。
+
+| 端点 | 鉴权 | 说明 |
+|---|---|---|
+| `GET /admin` | 无 | 控制台页面（静态 HTML 壳） |
+| `GET /admin/api/overview` | 无 | 概览：key/账号池/健康/模型白名单/签到状态/运行时长 |
+| `GET /admin/api/requests` | 无 | 请求日志，`?limit=N`（默认 20，上限 500） |
+| `POST /admin/api/checkin` | Bearer | 立即执行一轮签到 + 余额刷新 + 解冻 |
+| `POST /admin/api/restart` | Bearer | 延迟退出，watchdog 自动拉起 |
+| `POST /admin/api/stop` | Bearer | 停止服务（不自动拉起，需手动 `start-workbuddy.cmd`） |
+| `POST /admin/api/key` | Bearer | 修改 API key |
+| `POST /admin/api/models` | Bearer | 设置模型白名单（即时生效 + 写回 config.json） |
+
 ## 稳定性设计
 
 - **防雪崩**：上游 4xx/5xx 轮转重试（不直接返回），404 短冷却 60s 不累计失败
+- **请求体上限**：`maxBodyBytes` = 32 MiB，超限由 `http.MaxBytesReader` 返回 **413 `request_too_large`**
+  并落 stderr 日志。**勿改回 `io.LimitReader`**——它会静默截断超限请求体，使 JSON 变半截、
+  被下游误报成「model 缺失 / 白名单错误」（v16 修复的真实故障，排查代价极高）。
 - **错误分流**：网络层错误不计失败（避免抖动连坐）；HTTP 5xx 喂单一连续失败计数器，达 `breaker_threshold`（默认 3）触发指数退避熔断
 - **请求日志**：表格日志（seq/TTFB/uid/tokens/latency）便于排查慢请求
 - **连接池**：`MaxIdleConnsPerHost=20` 减少 TLS 握手
@@ -228,10 +256,21 @@ Disabled ←────┘ (session 死亡，永久)
 
 ```bash
 go build ./...
-go test ./... -count=20  # 20 次全绿（无 flake）
+go test ./... -count=1     # 单轮全绿
 go vet ./...
-gofmt -l .  # 应为空
 ```
+
+> **已知 flake**：`internal/pool` 的 `TestAutoFlush` 在 `-count=20` 高频重复下偶发失败
+> （实测约 2/5 轮命中）。**根因在测试自身、非产品缺陷**：该用例 `New(fp)` 会启动一个
+> 常驻后台 flusher goroutine（无生命周期回收），它会在 `t.TempDir()` 清理阶段继续往
+> 目录里写 `state.json`，与 Go 的 `RemoveAll` 清理竞争，报
+> `TempDir RemoveAll cleanup: The directory is not empty`。
+> 上游 README 声称的「`-count=20` 20 次全绿（无 flake）」与实测不符，已据实修正。
+
+> **关于 `gofmt -l .`**：本仓库文件为 CRLF 行尾（`core.autocrlf=true` 的 Windows 工作区），
+> 故 `gofmt -l .` 会把**全部** `.go` 文件标记为需重写。这是行尾格式差异、**非代码格式缺陷**：
+> 将任一文件转为 LF 后 `gofmt -l` 即为空（已实测验证）。如需本地校验格式，
+> 先把文件行尾转成 LF，或 `git config core.autocrlf false` 后重新检出。
 
 ### 代码结构
 
@@ -243,10 +282,12 @@ cmd/
   signin/     # 批量签到工具
 internal/
   auth/       # auth 文件解析 + token 刷新
-  pool/       # 账号池（状态机 + 冷却 + 持久化）
+  pool/       # 账号池（状态机 + 冷却 + 熔断 + 持久化）
+  redisstore/ # Upstash Redis 异步镜像（可选，空配置 = Noop 纯内存）
   scheduler/  # 定时签到 + 积分查询
-  server/     # HTTP handler + 请求日志
-  upstream/   # 上游 API 封装（chat/billing/auth）
+  session/    # 会话粘性路由（conversation_id → uid 绑定）
+  server/     # HTTP handler + 请求日志 + /admin 控制台
+  upstream/   # 上游 API 封装（chat/billing/auth + 指纹脱敏）
 ```
 
 ## 免责声明
