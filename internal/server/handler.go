@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -435,9 +436,31 @@ func (h *Handler) fetchDynamicModelsFor(region string) []upstream.ModelInfo {
 	return infos
 }
 
+// maxBodyBytes 请求体上限。旧值 8<<20 会静默截断超限请求体：JSON 变成半截 →
+// 解析失败 → model 字段读不到 → 被白名单门禁误报成 403 model_not_allowed /
+// 400 model is required，把「请求体过大」伪装成「账号或白名单有问题」。
+// 实测依据（2026-09-18）：
+//   - 上游 copilot.tencent.com 接受 ≥96 MiB 请求体（1/8/16/24/32/48/64/96 MiB 全部 200）；
+//   - 本代理内存随 body 线性增长：8 MiB→105 MB / 32 MiB→266 MB / 64 MiB→454 MB / 96 MiB→710 MB；
+//   - DSH 会把截图以 base64 内联进请求体，实测约 3.7 MB/张（1080x2400 长截图）。
+// 取 32 MiB：覆盖「十几张高清截图」的真实会话（观察到的失败样本 base64 后约 8.2 MiB），
+// 留约 4 倍余量，同时把单请求内存峰值压在 ~270 MB（本机单用户代理可接受）。
+const maxBodyBytes = 32 << 20
+
 func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	// MaxBytesReader 超限时返回 *http.MaxBytesError，而不是像 LimitReader 那样
+	// 静默截断——截断会让下游把「请求体过大」误诊成 model 缺失。
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			// 显式落一行 stderr：旧行为下这类请求完全静默，是排查时最大的盲区。
+			log.Printf("chat: request body over limit (%d bytes) - rejected 413", mbe.Limit)
+			writeOpenAIError(w, http.StatusRequestEntityTooLarge, "request_too_large",
+				fmt.Sprintf("request body exceeds limit of %d bytes", maxBodyBytes))
+			return
+		}
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "read body: "+err.Error())
 		return
 	}
@@ -453,6 +476,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	// key 区域限定（"" = 主 key 自动路由）。
 	keyRegion, _ := r.Context().Value(ctxKeyRegion{}).(string)
+
+	// model 必填校验：缺失时返回 400（OpenAI 语义），
+	// 避免被下方白名单误报成 403 "model - not in allowlist"（该错误码指向白名单/账号，排查时严重误导）。
+	if peek.Model == "" {
+		st.status = http.StatusBadRequest
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "model is required")
+		return
+	}
 
 	// 白名单门禁：非空时请求模型必须对 (模型, key区域) 放行（zcode-api 同语义 403 model_not_allowed）。
 	entries := parseAllowlist(h.cfg.Allowlist)

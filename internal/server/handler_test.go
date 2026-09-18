@@ -340,8 +340,70 @@ func TestChatHardCreditCooldownUntilNextDay4AM(t *testing.T) {
 	}
 }
 
-func TestChatAllUnavailableReturns503(t *testing.T) {
+// TestChatBodyOverLimitReturns413 回归防护：超过 maxBodyBytes 的请求体必须得到
+// 明确的 413，而不是旧行为下 LimitReader 静默截断后伪装成 model 缺失
+// （曾导致 403 model_not_allowed / 400 model is required 的误导性报错）。
+func TestChatBodyOverLimitReturns413(t *testing.T) {
 	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
+		return 200, sseOK, true
+	})
+	h := NewHandler(Config{
+		Pool:     testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999}),
+		Upstream: up,
+	})
+	// 构造恰好超限的请求体：model 字段在最前，保证若被静默截断也仍能解析出 model，
+	// 从而把「截断」与「model 缺失」两个失败原因彻底区分开。
+	pad := strings.Repeat("x", maxBodyBytes)
+	raw := `{"model":"glm-5.2","messages":[{"role":"user","content":"` + pad + `"}]}`
+	if len(raw) <= maxBodyBytes {
+		t.Fatalf("test body not over limit: %d", len(raw))
+	}
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(raw))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("code=%d want 413 body=%s", rec.Code, rec.Body)
+	}
+	var e map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatalf("resp not json: %v body=%s", err, rec.Body)
+	}
+	errObj, _ := e["error"].(map[string]any)
+	if errObj == nil || errObj["code"] != "request_too_large" {
+		t.Errorf("want code=request_too_large, got %s", rec.Body)
+	}
+	// 关键回归点：绝不能退化成 model 相关报错。
+	if strings.Contains(rec.Body.String(), "model") {
+		t.Errorf("over-limit body must not be reported as a model error: %s", rec.Body)
+	}
+}
+
+// TestChatBodyAtLimitPasses 边界另一侧：恰好等于 maxBodyBytes 的请求体必须正常放行，
+// 确保上限判定是「严格大于才拒」，不会误伤边界请求。
+func TestChatBodyAtLimitPasses(t *testing.T) {
+	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
+		return 200, sseOK, true
+	})
+	h := NewHandler(Config{
+		Pool:     testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999}),
+		Upstream: up,
+	})
+	head := `{"model":"glm-5.2","messages":[{"role":"user","content":"`
+	tail := `"}]}`
+	pad := strings.Repeat("x", maxBodyBytes-len(head)-len(tail))
+	raw := head + pad + tail
+	if len(raw) != maxBodyBytes {
+		t.Fatalf("test body not exactly at limit: %d", len(raw))
+	}
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(raw))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("code=%d want 200 body=%s", rec.Code, rec.Body)
+	}
+}
+
+func TestChatAllUnavailableReturns503(t *testing.T) {	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
 		return 402, `{"code":1,"msg":"余额不足"}`, false
 	})
 	h := NewHandler(Config{

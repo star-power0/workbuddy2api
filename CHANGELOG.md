@@ -1,5 +1,110 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-09-18 · v16：请求体 8 MiB 静默截断修复（根因）
+
+### 背景
+- 维护者反馈：DSH 会话中用 workbuddy 报错，但账号全部健康；且「换个会话就能用」。
+- v14/v15 均未解决，因为**两版都建立在错误的根因假设上**（见下方「推翻旧结论」）。
+
+### 根因（实测钉死）
+- `internal/server/handler.go` 用 `io.ReadAll(io.LimitReader(r.Body, 8<<20))` 读请求体。
+  `LimitReader` 对超限请求体**静默截断**（不报错、不告知），JSON 变成半截 →
+  `json.Unmarshal` 失败 → `peek.Model == ""` → 被白名单门禁报成
+  `403 model_not_allowed` / v14 之后报 `400 model is required`。
+- 即：**「请求体过大」被伪装成「model 字段缺失」，进而被误读为账号/白名单问题。**
+- 触发条件：DSH 把图片以 base64 data URL 内联进请求体（约 3.7 MB/张，1080x2400 截图）。
+  失败会话在报错前 1 秒刚贴入第 3 张大截图，上下文内 13 张图 base64 后约 8.2 MiB，
+  越过 8 MiB 上限。**纯文本会话永远碰不到该边界**——这正是「换个会话就能用」的原因。
+
+### 边界实测（构造 `user` 字段填充、上游处理量极小的请求，隔离「体积」为唯一变量）
+| 请求体 | 旧行为 | 新行为 |
+|---|---|---|
+| 8,388,608 字节（正好 8 MiB） | 200 | 200 |
+| 8,388,609 字节（多 1 字节） | **400 model is required** | **200** |
+| 16 / 32 MiB | 400 | 200 |
+| 32 MiB + 1 字节 | 400 | **413 request_too_large** |
+
+真实场景复现（6 张真实截图，body 9.13 MiB，同一请求）：
+- 旧实例 8091 → `400 model is required` ❌
+- 新实例 8092 → `200`，正确回答「6」，prompt_tokens=5775 ✅
+
+### 修复（A + B 都做，按维护者指示）
+- **A. 抬高上限** `8<<20` → `32<<20`（新常量 `maxBodyBytes`）。
+- **B. 超限明确报错** `io.LimitReader` → `http.MaxBytesReader`：超限返回
+  **413 `request_too_large`**，并在 stderr 落一行日志（旧行为完全静默，是排查最大盲区）。
+
+### 上限取值依据（实测，非拍脑袋）
+- **上游能力**：直连 copilot.tencent.com 实测 1/8/16/24/32/48/64/**96 MiB** 全部 200，上游不是瓶颈。
+- **本代理内存**：随 body 线性增长 —— 8 MiB→105 MB / 32 MiB→266 MB / 64 MiB→454 MB / 96 MiB→710 MB。
+- **真实需求**：观察到的失败样本 base64 后约 8.2 MiB；DSH 单张图上限 5 MB（可配）。
+- **结论**：取 **32 MiB**，覆盖「十几张高清截图」并留约 4 倍余量，单请求内存峰值 ~270 MB
+  （实测峰值 242 MB），本机单用户代理可接受。64 MiB 会到 454 MB，收益不足，不取。
+
+### 推翻旧结论（重要）
+- v14/v15 的「DSH 发畸形 JSON / DSH 漏传 model 字段」**归因错误**。
+  DSH 发出的 JSON 完全合法，只是体积超 8 MiB 被代理截断。
+- 因此 v14 的「model 必填校验」只改了**症状**（错误码 403→400，减少误导），
+  未触及病根；v15 的「default_model 兜底」更不可能救——补字段救不了半截 JSON。回退正确。
+
+### 验证
+- 新增回归测试 2 个（`TestChatBodyOverLimitReturns413` / `TestChatBodyAtLimitPasses`），
+  后者断言边界请求不被误伤，前者断言超限**绝不**退化成 model 相关报错。
+- `go build ./...`、`go vet ./...`、`go test ./... -count=1`（10 包全 ok）均干净。
+- 端到端：旁路 8092 实例（隔离生产会话）实测边界两侧 + 真实 9.13 MiB 图片请求。
+- 注：`gofmt -l` 对 `handler.go` 报全文件重写，系该文件既有 CRLF 行尾问题
+  （整文件 720 行 CRLF，HEAD 版本同样被标记），非本次改动引入，遵循外科手术原则未动。
+
+## 2026-09-18 · v15（已回退）：default_model 兜底方案废弃
+
+### 结论
+- 曾尝试「请求不带 model 时用 default_model 兜底」，**已按维护者要求回退**，
+  代码与 config.json 均已还原，当前生效版本为下方 v14。
+
+### 为什么回退
+1. 前提只对一半：假定是「漏传 model 字段」，实测 DSH 发的是**整个 body 畸形 JSON**
+   （`unexpected end of JSON input`），补一个字段救不了坏掉的请求体。
+2. 掩盖真 bug：DSH 自己应知道它发出什么，代理兜住等于让 DSH 失去自愈机会。
+3. 救不了真故障：海外账号 `<uid>` 的 503 来自上游 workbuddy.ai 本身
+   （间歇 5xx、429 限流），与是否兜底无关。
+4. 引入新失败路径：兜底实现自身踩过一次坑（只改局部变量未回填 body，
+   导致上游 `11102 model [] service info not found`）。
+
+### 保留的排查结论
+- DSH 切换 provider/模型时会发出不带 model（甚至畸形 body）的请求——根因在 DSH 侧。
+- 代理侧 v14 的 400 已能准确暴露该问题，不再伪装成 403 白名单/账号错误。
+
+## 2026-09-18 · v14：model 缺失错误码纠正（403 误报 → 400）
+
+### 背景
+- 维护者反馈：DSH 会话中 workbuddy 显示报错，但账号全部健康。
+- 排查确认：失败的均为 **请求体不带 `model` 字段**的 sync 请求（DSH 会话中的
+  辅助请求：切模型/标题生成/探活一类），与账号、积分、额度池无关。
+
+### 根因
+- `internal/server/handler.go` 的 `chatCompletions` 白名单门禁用 `st.model` 匹配，
+  而 `st.model` 来自 `parseModelFromBody`：model 缺失或 body 非法时返回占位符 `-`。
+- `-` 拿去匹配白名单必然失败 → `403 model_not_allowed: model - not in allowlist`。
+- 该错误码语义指向「白名单/账号有问题」，而故障实际发生在**进入选号之前**，
+  导致排查方向被严重误导；请求日志 model 列也恒为无意义的 `-`。
+
+### 修复
+- `internal/server/handler.go`：白名单门禁**之前**新增 model 必填校验——
+  `peek.Model == ""` 时返回 `400 invalid_request_error: model is required`
+  （OpenAI 语义），不再落入白名单分支。
+- 只加一个前置分支，不动白名单逻辑、不动选号与轮转；`git diff` 净增 8 行。
+
+### 验证（重启后真机）
+| 场景 | 修复前 | 修复后 |
+|---|---|---|
+| 无 model | `403 model - not in allowlist` | `400 model is required` |
+| 带 model | 200 | 200（不变） |
+| 白名单外 model | 403 | 403（不变，信息更准确） |
+
+- DSH 实时辅助请求（17:12:52 三连）已如实报 400，主链路 200 不受影响。
+- `go build ./...`、`go test ./...`（10 包全 ok）、`go vet` 均干净。
+- 注：`gofmt -l` 对 `handler.go` 报全文件重写，系该文件既有 CRLF 行尾问题，
+  非本次改动引入，遵循外科手术原则未动。
+
 ## 2026-09-13 · v13：风控指纹全量同步（上游 9-13 11128 拦截应对）
 
 ### 背景
