@@ -1,5 +1,90 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-09-19 · v18.2：Token 数字格式化改 K/M/B 梯度 + 亿级小字注记
+
+### 改动（仅 admin 页前端）
+- 旧 `fmtTok` ≥1 万就拼 `8440.4k` 这类四位整数+小数，观感差且卡片副标题折行。
+- 改为正常缩写梯度：`<1000` 原样 · `<1e6` k · `<1e9` M · `≥1e9` B；
+  进位边界取 999.5（`toFixed` 四舍五入），杜绝 `1000.0k` 这种丑值；尾零裁剪（`1.0M→1M`、`1.20M→1.2M`）。
+- 新增 `fmtYi`：值 ≥1 亿时在卡片副标题行加「≈ X.XX亿」小字注记（如 `≈ 1.24亿 · 输入 … / 输出 …`），
+  不足亿级不显示——K/M 是国际常规口径，亿级补中文直觉。
+- 生效范围：概览今日/累计 Tokens 卡（主值+副标题）、模型分布图例、请求日志输入/输出列，口径统一。
+- 实测（线上 8091）：`13.8M`（副标题 `输入 13.7M / 输出 70.5k`），卡片单行不折；亿级注记待累积触发。
+
+
+## 2026-09-19 · v18.1：桌面双击直达 admin（Chrome 应用窗口）
+
+### 新增（移植自 WorkBuddy-Proxy 分支，路径与本仓库对齐）
+- **`launch.vbs` 一键启动入口**（桌面快捷方式指向本文件）：无黑窗静默运行——服务未启动时
+  自动拉起看门狗并轮询健康（最多 15s，约 3~15s 后开窗），已在运行则秒开；随后用 Chrome
+  `--app` 模式开 admin 页（无地址栏，类原生应用窗口），无 Chrome 回退默认浏览器。
+- **独立浏览器实例**：admin 窗口带专用 profile（`data/admin-profile`）+ `--workbuddy-admin-window`
+  特征标记——不与日常 Chrome 合并实例；stop-helper.ps1 停服后按命令行特征在 OS 层结束该专用
+  实例（Chrome 拦截 `window.close`，只能 OS 层关），日常 Chrome 不受影响。
+- **`start-workbuddy.cmd`**：`START SUCCESS` 后自动开同样的 admin 窗口（与 launch.vbs 同款探测/标记）。
+- **`stop-helper.ps1`**：杀完 watchdog/proxy 后追加关闭带标记的 admin Chrome 实例。
+- **`scripts/make-shortcut.ps1` / `set-icon.ps1` + `assets/icon.ico`**：一次性建桌面快捷方式并
+  换项目图标（图标缓存用 ie4uinit 刷新）。
+- 实测闭环：快捷方式开窗（标记进程在）→ stop-helper 停服关窗（残留 0、端口释放）→
+  start-workbuddy.cmd 重启自动复开窗口（healthz 2/2）。
+
+### 决策 / 教训
+- **.vbs/.cmd/.ps1 注释一律 ASCII**（沿袭分支 v1.3.0 教训与 stop-helper 既有约定）：
+  wscript/PS5.1/cmd 按 ANSI 读无 BOM 文件，分支的 launch.vbs 虽以 UTF-8 中文注释存活，
+  但不赌编码，移植版全部改 ASCII 注释。
+- 本机桌面为 OneDrive 重定向（`D:\Manual\OneDrive\桌面`），`.lnk` 保存偶发 FileLoadException
+  （OneDrive 文件锁）；实测「删除后一次性重建（含图标）」可绕过，分两次 Save 会撞锁。
+
+
+## 2026-09-19 · v18：admin 控制台 UI 全面重做（移植自 WorkBuddy-Proxy 分支）+ 多密钥管理 + 用量统计
+
+### 背景
+- myzane678/WorkBuddy-Proxy（本仓库 v10 快照的衍生分支）把 admin 页整个重做了：亮色设计系统 +
+  侧栏五页导航 + 纯 CSS 图表，观感大幅领先本仓库的深色单页。本次以其 `admin.html` 为底子整体移植，
+  并把该分支为支撑 UI 新增的后端（stats / 多密钥 / 签到三态）一并合入。
+- **移植而非照抄**：分支缺少本仓库 v11–v12.1 的国际站分区体系，直接覆盖会丢 CN/INTL 功能，
+  故移植时把分区概念适配回了新 UI（账号卡区标 / 白名单分区块 / 密钥页三把 key）。
+
+### admin 页重做（internal/server/admin.html，13.8KB → 67KB，零外部依赖不变）
+- 布局：左侧边栏（品牌 + 呼吸状态点 + 五页导航 + 刷新/重启/停止）+ hash 路由视图切换；
+  ≤960px 响应式收起为汉堡菜单。页面：运行概览 / 账号池 / 密钥管理 / 模型白名单 / 请求日志。
+- 运行概览：用量卡（今日/累计 Tokens、请求、实扣积分、剩余积分、**CN/INTL 健康卡（本仓库特有）**、
+  平均首字）；7 天 Token 趋势柱状图 + 模型分布环形图（conic-gradient，手写零依赖）；
+  日历弹层回看 30 天内任意一天用量（有数据打点、未来禁用）。
+- 账号池：头像 + 状态色条 + 三列统计卡；**保留 CN/INTL 区标**。
+- 密钥管理（新页）：主 Key（可改）+ **CN / INTL 分区专用 Key 展示复制（本仓库特有）** +
+  附加密钥表（新建/启停/删除/显示/复制，wb-sk- 前缀随机生成）。
+- 模型白名单：卡片式多列网格 + 全选/清空工具条；**保留分区开关**（CN 块存 model@cn、
+  INTL 块存 model@global，旧裸 id 条目两区生效的兼容语义不变）。
+- 请求日志：模型/账号/模式/状态筛选（纯前端）+ 分页器（首末页常驻）+ CSV 导出。
+- 细节：签到按钮三态（可点→转圈→今日已签到淡化）、按钮 loading 转圈、toast 动画、
+  停止服务全屏遮罩 + healthz 探活自动关窗、favicon。
+
+### 后端新增（移植自分支，均有配套测试）
+- `internal/server/stats.go`：按「天 × 模型」聚合请求/错误/token/积分/首字，
+  落盘 `data/stats.json`（WB2API_STATS_PATH 可覆盖），天桶保留 30 天，2s 防抖异步写，
+  与 reqlog 同款模式；`GET /admin/api/stats` 暴露今日/累计/7 天趋势/模型分布/available_dates/day_details。
+  记账钩子挂在 `chatStat.done()`（usage 缺失按 0 计，401 未过鉴权不计入）。
+- `internal/server/keys.go` + `/admin/api/keys/create|update|delete`：附加密钥存 config.json
+  `api_keys` 数组，writeConfigField 持久化 + 内存整体替换（即时生效，同 allowlist 模式）；
+  `handler.withAuth` 主/分区 key 不命中时回落附加密钥表（启用项任一命中即放行，等同主 key 自动路由语义）。
+- scheduler：`CheckinReport` 补 `date` 字段 + `CheckedInToday()`（今天且至少一账号成功；
+  上游幂等"已签到"算成功，全失败允许重试）；`POST /admin/api/checkin` 由 fire-and-forget
+  改为**同步执行**（响应返回即签到完成，前端完成即知）。
+- `cmd/server/config.go` 增加 `api_keys` 解析并注入 handler；`config.example.json` 同步补键。
+
+### 决策记录
+- 分支还带 Windows 打包件（assets/icon.ico、launch.vbs 专用 profile 开窗、genico 等），本次**不移植**：
+  与 UI 无关且 stop 自动关窗依赖其专用 Chrome profile 启动方式，本仓库 start-workbuddy.cmd 流程不变。
+- 分支 `pool/main` 的 `p.Close()` 等价物本仓库 v17 已有，未引入其差异。
+
+### 测试
+- 新增 `stats_test.go`（聚合/落盘恢复/修剪/available_dates 四组）、`apikeys_test.go`（附加密钥
+  放行 + 停用拒绝）、`scheduler/checkedin_test.go`（CheckedInToday 六例）。
+- 冒烟实测（临时实例，未动线上）：密钥创建→落盘→附加 key 打 chat 得 503（过鉴权、空池拒），
+  未知 key 401，删除即时生效，stats 正确记账；浏览器实检五页渲染与日历/筛选交互正常。
+- `go build ./...`、`go vet ./...`、`go test ./... -count=1` 全绿。
+
 ## 2026-09-18 · v17：测试 flake 根治（Pool 生命周期 + Windows 临时目录竞态）
 
 ### 背景

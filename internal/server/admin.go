@@ -44,11 +44,15 @@ func (h *Handler) registerAdmin(ext AdminExtras) {
 	h.mux.HandleFunc("GET /admin", h.adminPage)
 	h.mux.HandleFunc("GET /admin/api/overview", h.adminOverview)
 	h.mux.HandleFunc("GET /admin/api/requests", h.adminRequests)
+	h.mux.HandleFunc("GET /admin/api/stats", h.adminStats)
 	h.mux.HandleFunc("POST /admin/api/checkin", h.withAuth(h.adminCheckin))
 	h.mux.HandleFunc("POST /admin/api/restart", h.withAuth(h.adminRestart))
 	h.mux.HandleFunc("POST /admin/api/stop", h.withAuth(h.adminStop))
 	h.mux.HandleFunc("POST /admin/api/key", h.withAuth(h.adminSetKey))
 	h.mux.HandleFunc("POST /admin/api/models", h.withAuth(h.adminSetModels))
+	h.mux.HandleFunc("POST /admin/api/keys/create", h.withAuth(h.adminCreateKey))
+	h.mux.HandleFunc("POST /admin/api/keys/update", h.withAuth(h.adminUpdateKey))
+	h.mux.HandleFunc("POST /admin/api/keys/delete", h.withAuth(h.adminDeleteKey))
 }
 
 func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +73,7 @@ func (h *Handler) adminOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := map[string]any{
 		"api_key":        h.cfg.APIKey,
+		"api_keys":       h.cfg.APIKeys,
 		"region_keys":    map[string]string{"cn": h.cfg.RegionKeys.CN, "global": h.cfg.RegionKeys.Global},
 		"accounts":       accounts,
 		"total":          total,
@@ -81,11 +86,13 @@ func (h *Handler) adminOverview(w http.ResponseWriter, r *http.Request) {
 		"regions":        h.regionCounts(),
 		"allowlist":      h.cfg.Allowlist,
 		"uptime_seconds": int64(uptime.Seconds()),
+		"redis_mode":     h.cfg.RedisMode,
 		"has_scheduler":  adminExt.Scheduler != nil,
 	}
 	if adminExt.Scheduler != nil {
 		rep, next := adminExt.Scheduler.CheckinSnapshot()
 		resp["checkin"] = rep
+		resp["checkin_done"] = rep.CheckedInToday()
 		resp["checkin_next"] = next.Format("01-02 15:04")
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -138,13 +145,16 @@ func (h *Handler) adminRequests(w http.ResponseWriter, r *http.Request) {
 }
 
 // adminCheckin 立即执行一轮签到 + 余额刷新 + 解冻。
+// 同步执行（此前为 fire-and-forget + 前端 4s 轮询）：响应返回时签到已完成，
+// 前端拿到结果即可即时把按钮置为「今日已签到」，实时性从"秒级轮询发现"提为"完成即知"。
+// 上游调用最坏数秒，本机管理接口可接受。
 func (h *Handler) adminCheckin(w http.ResponseWriter, r *http.Request) {
 	if adminExt.Scheduler == nil {
 		writeJSON(w, http.StatusNotImplemented, map[string]any{"ok": false, "msg": "scheduler unavailable"})
 		return
 	}
-	go adminExt.Scheduler.RunCheckinNow()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "msg": "checkin triggered"})
+	adminExt.Scheduler.RunCheckinNow()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "msg": "checkin done"})
 }
 
 // adminRestart 延迟退出，看门狗 3s 内自动拉起。
@@ -224,6 +234,109 @@ func (h *Handler) adminSetModels(w http.ResponseWriter, r *http.Request) {
 	}
 	h.cfg.Allowlist = clean // 即时生效：/v1/models 过滤 + chat 403 门禁
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "msg": "allowlist updated (live)", "count": len(clean)})
+}
+
+// adminCreateKey 新建附加 API key：随机生成，写 config.json + 内存即时生效。
+func (h *Handler) adminCreateKey(w http.ResponseWriter, r *http.Request) {
+	if adminExt.ConfigPath == "" {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"ok": false, "msg": "config path unavailable"})
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "msg": "body required"})
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		req.Name = "未命名"
+	}
+	entry, err := newAPIKeyEntry(req.Name)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	list := make([]APIKeyEntry, 0, len(h.cfg.APIKeys)+1)
+	list = append(list, h.cfg.APIKeys...)
+	list = append(list, entry)
+	if err := writeConfigField(adminExt.ConfigPath, "api_keys", list); err != "" {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "msg": err})
+		return
+	}
+	h.cfg.APIKeys = list
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key": entry})
+}
+
+// adminUpdateKey 启用/禁用附加 API key（id 定位；主 key 与分区 key 不在列表内，不受影响）。
+func (h *Handler) adminUpdateKey(w http.ResponseWriter, r *http.Request) {
+	if adminExt.ConfigPath == "" {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"ok": false, "msg": "config path unavailable"})
+		return
+	}
+	var req struct {
+		ID      string `json:"id"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "msg": "id required"})
+		return
+	}
+	list := make([]APIKeyEntry, len(h.cfg.APIKeys))
+	copy(list, h.cfg.APIKeys)
+	found := false
+	for i := range list {
+		if list[i].ID == req.ID {
+			list[i].Enabled = req.Enabled
+			found = true
+			break
+		}
+	}
+	if !found {
+		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "msg": "key id not found"})
+		return
+	}
+	if err := writeConfigField(adminExt.ConfigPath, "api_keys", list); err != "" {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "msg": err})
+		return
+	}
+	h.cfg.APIKeys = list
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "msg": "key updated (live)"})
+}
+
+// adminDeleteKey 删除附加 API key，即时失效。
+func (h *Handler) adminDeleteKey(w http.ResponseWriter, r *http.Request) {
+	if adminExt.ConfigPath == "" {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{"ok": false, "msg": "config path unavailable"})
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "msg": "id required"})
+		return
+	}
+	list := make([]APIKeyEntry, 0, len(h.cfg.APIKeys))
+	removed := false
+	for _, k := range h.cfg.APIKeys {
+		if k.ID == req.ID {
+			removed = true
+			continue
+		}
+		list = append(list, k)
+	}
+	if !removed {
+		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "msg": "key id not found"})
+		return
+	}
+	if err := writeConfigField(adminExt.ConfigPath, "api_keys", list); err != "" {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "msg": err})
+		return
+	}
+	h.cfg.APIKeys = list
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "msg": "key deleted (live)"})
 }
 
 // writeConfigField 读 config.json → 更新单字段 → 原样回写（保留其他字段）。返回 "" 成功。

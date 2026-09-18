@@ -9,6 +9,7 @@
     "cn": "",
     "global": ""
   },
+  "api_keys": [],
   "cooldown": {
     "soft_rate": "60s"
   },

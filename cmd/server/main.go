@@ -96,6 +96,7 @@ func main() {
 		Upstream:     up,
 		APIKey:       cfg.APIKey,
 		RegionKeys:   server.RegionKeys{Main: cfg.APIKey, CN: cfg.RegionKeys.CN, Global: cfg.RegionKeys.Global},
+		APIKeys:      cfg.APIKeys,
 		Session:      sessRouter,
 		StickyCount:  sessCount,
 		RedisMode:    redisMode,

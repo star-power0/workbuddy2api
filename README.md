@@ -2,22 +2,22 @@
 
 > WorkBuddy CN（CodeBuddy / copilot.tencent.com）+ 海外版（workbuddy.ai）的 OpenAI 兼容反向代理，支持 OAuth 登录、多账号双区轮转、工具调用与流式响应。
 
-## 本地部署卡（2026-09-18）
+## 本地部署卡（2026-09-19）
 
 | 项 | 值 |
 |---|---|
 | 上游来源 | Sliverkiss/workbuddy2api（Go，本地补丁维护，改动见 CHANGELOG.md） |
 | 服务地址 | `http://127.0.0.1:8091/v1`（OpenAI Chat Completions 兼容，支持 tools） |
-| 鉴权 | 主 key `<REDACTED-API-KEY>`（自动路由）；分区 key：CN `sk-wb-cn-c9f5…` / INTL `sk-wb-intl-f556…`（强制对应区额度池，见 config.json `region_keys`） |
-| 控制台 | `http://127.0.0.1:8091/admin`（概览/白名单/签到/请求日志，账号标 CN/INTL 区） |
-| 启停 | `start-workbuddy.cmd` / `stop-workbuddy.cmd`（无窗口，watchdog 守护） |
+| 鉴权 | 主 key `<REDACTED-API-KEY>`（自动路由）；分区 key：CN `sk-wb-cn-c9f5…` / INTL `sk-wb-intl-f556…`（强制对应区额度池，见 config.json `region_keys`）；附加密钥 `wb-sk-*` 可在 `/admin` 密钥管理页签发 |
+| 控制台 | `http://127.0.0.1:8091/admin`（五页控制台：运行概览 / 账号池 / 密钥管理 / 模型白名单 / 请求日志；用量图表 + 日历回看，账号标 CN/INTL 区） |
+| 启停 | 桌面快捷方式 `WorkBuddy Proxy`（launch.vbs 一键直达，自动拉起服务）；或 `start-workbuddy.cmd` / `stop-workbuddy.cmd`（watchdog 守护） |
 | 登录 | `login-workbuddy.ps1`（国内默认；海外 `.\login-workbuddy.ps1 -Site intl`） |
 | 区域 | `region: "all"` 双区混跑：国内+海外账号同池，模型按所属区路由 |
-| 模型 | GLM / DeepSeek / Kimi / MiniMax 等，白名单在 `/admin` 勾选管理 |
+| 模型 | GLM / DeepSeek / Kimi / MiniMax 等，白名单在 `/admin` 勾选管理（两区开关独立） |
 | 积分 | 国内约 699/700，自动签到 09:00 / 21:00（两区各自签到） |
 | 工具调用 | ✅ 完整支持（本机执行，agent 后端可用） |
 | 请求体上限 | **32 MiB**（`handler.go` `maxBodyBytes`）；超限返回 413 `request_too_large` |
-| 已知问题 | 详见 CHANGELOG.md（最新 v16：请求体 8 MiB 静默截断修复） |
+| 已知问题 | 详见 CHANGELOG.md（最新 v18.2：admin 台重做 + 多密钥/用量统计 + 桌面直达） |
 
 ## 功能特性
 
@@ -27,9 +27,16 @@
 - 📡 **流式 + 非流式** — 上游 SSE 透传；非流式本地聚合（上游拒绝非流式请求）
 - ⏰ **定时签到** — 每日 09:00 / 21:00 自动签到 + 积分查询，积分耗尽账号次日 04:00 自动恢复
 - 📊 **积分监控** — `/admin` 控制台一键查询全部账号剩余/总量/百分比
+- 🖥 **管理台（v18 重做）** — 亮色五页控制台（运行概览/账号池/密钥管理/模型白名单/请求日志），
+  侧栏 hash 路由 + 移动端响应式；纯 CSS 用量图表（今日/累计卡片、7 天 Token 趋势柱状图、
+  模型分布环形图）+ 历史日历回看 30 天；Token 数显示 K/M/B 梯度，亿级附「≈ X.X亿」小字注记
+- 🔑 **多密钥管理** — 主 key 之外可签发/停用/删除附加密钥（`wb-sk-*`，即时生效）；CN/INTL 分区专用 key 展示复制
+- 🖱 **桌面直达（v18.1）** — 双击桌面图标打开 Chrome 应用窗（无地址栏、独立 profile）；服务未启动自动拉起，
+  停止服务自动关窗；无黑窗
 - 🔑 **登录工具** — `login-workbuddy.ps1` 交互式登录（Windows 原生），落盘即生效
 - 🏗 **Docker 部署** — 一键 `docker compose up`，healthcheck 常驻
-- 📈 **请求级日志** — `/admin` 请求记录表（seq/模型/首字/耗时/uid/tokens/积分）+ 500 条环形持久化
+- 📈 **请求级日志** — `/admin` 请求记录表（seq/模型/首字/耗时/uid/tokens/积分）+ 500 条环形持久化，
+  前端筛选/分页/CSV 导出；另落盘按「天 × 模型」聚合的用量统计（`data/stats.json`，保留 30 天）
 - 🏥 **健康检查** — `/healthz` 无健康账号时返回 503，可接负载均衡器
 - 📉 **状态汇总** — `/status` 返回 total/healthy/cooling/disabled 计数 + 每账号完整画像
 
@@ -104,6 +111,7 @@ curl -s http://localhost:7863/v1/chat/completions \
     "cn": "",
     "global": ""
   },
+  "api_keys": [],
   "cooldown": {
     "soft_rate": "60s"
   },
@@ -202,10 +210,13 @@ Disabled ←────┘ (session 死亡，永久)
 
 | 脚本 | 用途 |
 |---|---|
-| `start-workbuddy.cmd` | 启动（watchdog 守护，无窗口） |
-| `stop-workbuddy.cmd` | 停止（watchdog + proxy 双杀） |
+| 桌面快捷方式 `WorkBuddy Proxy` | 双击直达 admin：服务未启动先拉起，再开 Chrome 应用窗（指向 `launch.vbs`） |
+| `launch.vbs` | 同上的一键启动入口本体（无黑窗；Chrome 缺失时回退默认浏览器） |
+| `start-workbuddy.cmd` | 启动（watchdog 守护，无窗口）；成功后自动开 admin 应用窗 |
+| `stop-workbuddy.cmd` | 停止（watchdog + proxy 双杀 + 关闭 admin 应用窗） |
+| `scripts/make-shortcut.ps1` / `set-icon.ps1` | 一次性：建桌面快捷方式 / 换项目图标（icon.ico） |
 | `login-workbuddy.ps1` | OAuth 登录，落盘 auths/（替代上游 login.sh，Windows 原生） |
-| `/admin` 控制台 | 积分查询 / 批量签到 / 白名单 / 请求日志（已内置，替代 signin.sh、credit.sh） |
+| `/admin` 控制台 | 概览图表 / 密钥管理 / 批量签到 / 白名单 / 请求日志（已内置，替代 signin.sh、credit.sh） |
 
 > 上游自带的 `login.sh` / `signin.sh` / `credit.sh` 为 bash 脚本，Windows 本地部署已移除，功能由上表覆盖。
 >
@@ -228,14 +239,18 @@ Disabled ←────┘ (session 死亡，永久)
 
 | 端点 | 鉴权 | 说明 |
 |---|---|---|
-| `GET /admin` | 无 | 控制台页面（静态 HTML 壳） |
-| `GET /admin/api/overview` | 无 | 概览：key/账号池/健康/模型白名单/签到状态/运行时长 |
+| `GET /admin` | 无 | 控制台页面（静态 HTML 壳，v18 起为五页 SPA，零外部依赖） |
+| `GET /admin/api/overview` | 无 | 概览：key（主/分区/附加）/账号池/健康/模型白名单/签到状态/运行时长 |
 | `GET /admin/api/requests` | 无 | 请求日志，`?limit=N`（默认 20，上限 500） |
-| `POST /admin/api/checkin` | Bearer | 立即执行一轮签到 + 余额刷新 + 解冻 |
+| `GET /admin/api/stats` | 无 | 用量统计：今日/累计汇总、7 天趋势、模型分布、`available_dates` + `day_details`（日历回看；落盘 `data/stats.json`，保留 30 天） |
+| `POST /admin/api/checkin` | Bearer | 立即执行一轮签到 + 余额刷新 + 解冻（同步执行，响应返回即完成） |
 | `POST /admin/api/restart` | Bearer | 延迟退出，watchdog 自动拉起 |
 | `POST /admin/api/stop` | Bearer | 停止服务（不自动拉起，需手动 `start-workbuddy.cmd`） |
-| `POST /admin/api/key` | Bearer | 修改 API key |
+| `POST /admin/api/key` | Bearer | 修改主 API key |
 | `POST /admin/api/models` | Bearer | 设置模型白名单（即时生效 + 写回 config.json） |
+| `POST /admin/api/keys/create` | Bearer | 新建附加密钥（`wb-sk-*` 随机生成，写回 config.json，即时生效） |
+| `POST /admin/api/keys/update` | Bearer | 启用/停用附加密钥（停用立即 401） |
+| `POST /admin/api/keys/delete` | Bearer | 删除附加密钥（立即失效） |
 
 ## 稳定性设计
 

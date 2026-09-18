@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"workbuddy2api/internal/server"
 )
 
 // Config 顶层配置。
@@ -28,6 +30,10 @@ type Config struct {
 		CN     string `json:"cn"`     // 强制国内池的 key
 		Global string `json:"global"` // 强制国际池的 key
 	} `json:"region_keys"`
+
+	// APIKeys 附加 API 密钥列表（admin 密钥管理页维护，wb-sk- 前缀随机生成）：
+	// 与主 api_key / region_keys 并存，任一启用项命中即放行（等同主 key 的自动路由语义）。
+	APIKeys []server.APIKeyEntry `json:"api_keys"`
 
 	Cooldown struct {
 		// hard_credit / err_threshold / err_cooldown 三个历史键已退役：

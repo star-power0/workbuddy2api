@@ -4,157 +4,816 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WorkBuddy Proxy · Admin</title>
+<link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAE9UlEQVR4nGJhIADulrvw98yMM2D5w8AAUswCglA2J4gPF4fi3wi2j/L6C0L3Vn/EZz4jNsHd5S78XwQ6C7YdtUz48v2+AuN/iEJGEISymUB8uDgU/8dkC3AqP4gzPrEgZvrUCWffz8JwDIYDnm/JjC+b3DPh958PAqiGkm45sh4OFoEPW5LLC27ETFqI0wFr28/Wr9oj0QAzSEs2c0NRoPSGhmjbB8QGO3JUFa08olC79XHAhSfTAmAOK7F51SDbod+IEewgn4c7P/0f4fz0f16Q9PlX6ff1CSQPokG4zyv9Ti/Z84U2z/8X2Tz/bzovLx5FASjOY92/vodZ/j/NhZ9alsNAx/80/h4v2fPF1s//19h/f3/mXRrYDlB0MoASHCzOa0SPJDDO2oM35ZIDKhhnfXz2/WwCyI6ffz4IKHZkF8AlU33Y7kc6P/3fnOC3ntoWo4PVYYHry6yf/+9w4rwP4jOB8jksq4ESHK0dMMlDdgPIrg8/7isI3i3nZwIVMrCsAkrttHbAMl+bB+DsycDAcI/L3IAJlG1geRbEJhZcrjlfX+j0/X3U0Tf+pDgAlD1hWRKUXZlYkAoMguUyFPxXCuWffkii4dfvDwLOU1ITSHMAoqCCOoAFLsBJpCFfc/YnwPSACpme78XyRDvgD6LEBLHhUcAEFSAGTNjLmYBcDBdPXhhAtAOQimt4FDAhCRACxd+L5V98OmWAXO73HOAkOhqQo4AVZDcnWpwQAn5lWgUwy02ksjaAHP/80ymDrc+JiwaUKGBAigJiHbDnZg64YpHmNbtw9P3MBlgomPTHERUKLEhRxwGquJAFQLUacv34qU8o//G7/QJM/yDR9OrzGYHVF7zAhVa1w/cFf8rELrY4cz748OOewtyzFiAHNDbufuNfsPO5AUg9SJ+aoMuHp7UvJ8LMBAV7DUgOGuUs6IkCBlb9XmZf4ew4AbXe9wKrAxk+tTRoQXrZLIZ2V+4JWZsZJoAc8fj1Yfu5wTwLOv6ICsD0JTJcZKh/fOwCq2zQQVgIMKFmQ+xpIF39wAUpXrML6I0OkOWgOj2dEdK62R0fvwEmNzfYbwOookF2tByP2YXsGycvwMzlQMuGLKBgZ3RACMDA+3uzPtbcYzBkYJDEiMf+Iwi2lWTvw8nuqy48/XzaAGa5MIfSg+L93xThinZ3YqaB/5BSkQlXFJACGu1+LUBuih2MSG/ApRYR4ozYooA8J/yNSFgAMwPk+03p/QtxOuAPtOiHlYSgpjOsMgK14chxwHvlzo+1lq8bOFkEPrCXPC3Ap9Z321EFWGj92ngNkjYq3TnvZ9s+/z83MpDmDZKjfiHrO0xf/p9rww1pkIAIULsdVrGAGpC0svy+2lf9w8+ngguySr1TC+AOAHUaQO12kITRP+MFoAYktS3/P7OD/6S0NtijXMwCH/TkNk9AUaCxJC8+3+b5f1DTGdR6LXKkXkiAfL7CUeF8p+nL/12mL/+X9RXDm+UoHZPHFRfr+4+INcBStLl01gZQGw7UjGKB5hGUTgmUzQrlc6DJgRJczN6HAbBgB+E+0zcNL6ZpN2J1AAiAOg3uCzsn/ETpmjHi6X5B2xMYcqh6QMH+OKyqoKuoF3fXDAZAnQZQu332GYsEUOuVEstF2ZUegBIcKM73VFQQ7pyiA1DTGdR6JTbYkaMKlM/vYbEUGQACAAD///UBFGI/bxnRAAAAAElFTkSuQmCC">
 <style>
-:root{--bg:#0f1115;--card:#171a21;--line:#262b36;--txt:#e8eaf0;--dim:#8b93a5;--ok:#34d399;--warn:#fbbf24;--err:#f87171;--acc:#6ea8fe}
+:root{
+  --bg:#f6f7fa; --card:#ffffff; --soft:#f8fafc; --soft2:#f2f4f8;
+  --line:#e7eaf0; --line2:#d8dde6;
+  --txt:#111827; --dim:#6b7280; --dim2:#9ca3af;
+  --ok:#059669; --warn:#d97706; --err:#dc2626; --acc:#4f46e5;
+  --mono:"JetBrains Mono",Consolas,"Cascadia Mono",monospace;
+  --radius:12px;
+  --shadow:0 1px 2px rgba(16,24,40,.05);
+  --shadow-lg:0 4px 16px rgba(16,24,40,.08);
+  --sidew:232px;
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.6 "Segoe UI","Noto Sans SC",sans-serif;padding:24px}
-.wrap{max-width:1080px;margin:0 auto}
-h1{font-size:20px;margin:0 0 4px}
-h2{font-size:15px;margin:22px 0 8px;color:var(--dim)}
-.sub{color:var(--dim);font-size:12px;margin-bottom:20px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
-.card .k{color:var(--dim);font-size:12px}
-.card .v{font-size:22px;font-weight:600;margin-top:2px}
-.v.ok{color:var(--ok)} .v.err{color:var(--err)} .v.warn{color:var(--warn)}
-.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
-.btn{background:#222836;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px 14px;cursor:pointer;font-size:13px}
-.btn:hover{border-color:var(--acc)}
-.btn.primary{background:#1d3a68;border-color:#2b57a3}
-.btn.danger:hover{border-color:var(--err);color:var(--err)}
-.keybox{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
-.keybox code{background:#0c0e12;padding:4px 10px;border-radius:6px;font-size:13px;word-break:break-all}
-.keybox input{background:#0c0e12;border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:6px 10px;font-size:13px;width:340px}
-table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:12.5px}
-th{background:#1b2029;color:var(--dim);font-weight:500;text-align:left;padding:8px 10px;font-size:12px}
-td{padding:7px 10px;border-top:1px solid var(--line);font-family:Consolas,monospace}
-.st-2,.st-3{color:var(--ok)} .st-4,.st-5{color:var(--err)}
-.tag{display:inline-block;padding:1px 8px;border-radius:20px;font-size:11px}
-.tag.ok{background:#0e2b20;color:var(--ok)} .tag.cool{background:#33290e;color:var(--warn)} .tag.bad{background:#331414;color:var(--err)}
-.tag.cn{background:#0e2130;color:#6ea8fe} .tag.intl{background:#251233;color:#c084fc}
-.hint{color:var(--dim);font-size:12px;margin:8px 0}
-#msg{position:fixed;right:20px;bottom:20px;background:#1d3a68;border:1px solid #2b57a3;padding:8px 16px;border-radius:8px;display:none;z-index:9}
-.acct{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-bottom:10px;display:flex;gap:18px;flex-wrap:wrap;align-items:center}
-.acct b{font-size:15px}
-.models{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px}
-.models label{display:inline-flex;align-items:center;gap:6px;margin:4px 14px 4px 0;cursor:pointer;font-size:13px}
-.models input{accent-color:var(--acc)}
-.rg-title{display:flex;align-items:center;gap:10px;margin:6px 0 2px}
-.rg-block{margin-bottom:8px}
-.checkinfo{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;font-size:13px;margin-bottom:10px}
+html{background:var(--bg)}
+html,body{margin:0;color:var(--txt);font:14px/1.6 "Segoe UI","Noto Sans SC","Microsoft YaHei",sans-serif}
+body{min-height:100vh;background:var(--bg)}
+::selection{background:#dbe4ff}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#d3d9e3;border-radius:8px;border:2.5px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background:#bcc4d2;border:2.5px solid transparent;background-clip:content-box}
+
+/* ───── 左侧边栏 ───── */
+.side{position:fixed;top:0;left:0;bottom:0;width:var(--sidew);z-index:30;display:flex;flex-direction:column;
+  background:var(--card);border-right:1px solid var(--line)}
+.sbrand{display:flex;align-items:center;gap:10px;padding:18px 16px 15px}
+.sbrand svg{flex:none}
+.sbrand .t{min-width:0}
+.sbrand .t b{display:block;font-size:15px;font-weight:700;letter-spacing:.2px;line-height:1.35;white-space:nowrap}
+.sstatus{display:inline-flex;align-items:center;gap:6px;color:var(--dim);font-size:11.5px;line-height:1.4;margin-top:1px}
+.dot{--c:var(--ok);width:9px;height:9px;border-radius:50%;background:var(--c);flex:none;
+  box-shadow:0 0 0 3px rgba(5,150,105,.14);animation:breathe 2.4s ease-in-out infinite}
+.dot.err{--c:var(--err);box-shadow:0 0 0 3px rgba(220,38,38,.14)}
+@keyframes breathe{50%{opacity:.5}}
+.snav{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:3px}
+.navitem{display:flex;align-items:center;gap:10px;padding:8.5px 12px;border-radius:9px;color:#4b5563;
+  font-size:13.5px;font-weight:500;line-height:1.4;white-space:nowrap;text-decoration:none;
+  transition:background .12s ease,color .12s ease}
+.navitem svg{width:16px;height:16px;flex:none;opacity:.8}
+.navitem:hover{background:var(--soft);color:var(--txt)}
+.navitem.active{background:#eef2ff;color:#4338ca;font-weight:600}
+.navitem.active svg{opacity:1;color:var(--acc)}
+.navitem.asbtn{width:100%;background:none;border:0;cursor:pointer;font-family:inherit;text-align:left}
+.navitem.asbtn:active{transform:translateY(1px)}
+.navitem.red{color:var(--err)}
+.navitem.red:hover{background:#fef2f2;color:#b91c1c}
+.sfoot{padding:10px 12px 14px;border-top:1px solid var(--soft2);display:flex;flex-direction:column;gap:3px}
+
+/* ───── 主内容区 ───── */
+.main{margin-left:var(--sidew);min-height:100vh}
+.wrap{max-width:1200px;margin:0 auto;padding:0 28px 56px}
+.view{display:none}
+.view.on{display:block}
+.mtop{display:none}
+#backdrop{display:none}
+@media (max-width:960px){
+  .main{margin-left:0}
+  .wrap{padding:0 14px 40px}
+  .side{transform:translateX(-105%);transition:transform .22s ease}
+  body.navopen .side{transform:none;box-shadow:0 12px 40px rgba(16,24,40,.22)}
+  body.navopen #backdrop{display:block;position:fixed;inset:0;z-index:25;background:rgba(17,24,39,.32)}
+  .mtop{display:flex;position:sticky;top:0;z-index:20;align-items:center;gap:11px;
+    background:rgba(255,255,255,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+    border-bottom:1px solid var(--line);padding:10px 14px;margin:0 -14px}
+  .mtop b{font-size:14.5px}
+}
+
+/* ───── 页面标题区 ───── */
+.pagehead{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:26px 2px 18px}
+.pagehead h1{margin:0;font-size:22px;font-weight:700;letter-spacing:.2px}
+.pagehead .desc{color:var(--dim2);font-size:12.5px;font-family:var(--mono)}
+.pagehead .acts{margin-left:auto;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+
+/* ───── 按钮 ───── */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;flex:none;
+  background:var(--card);border:1px solid var(--line2);color:#374151;border-radius:8px;
+  padding:7px 14px;cursor:pointer;font-size:13px;font-weight:500;
+  transition:all .15s ease}
+.btn svg{width:13px;height:13px;flex:none;opacity:.8}
+.btn:hover{border-color:#b9c2d0;background:var(--soft);color:var(--txt);box-shadow:var(--shadow)}
+.btn:active{transform:translateY(1px)}
+.btn.primary{background:#18181b;border-color:#18181b;color:#fff}
+.btn.primary:hover{background:#27272a;border-color:#27272a;color:#fff;box-shadow:0 3px 10px rgba(24,24,27,.25)}
+/* 今日已签到：淡化禁用态（灰底灰字，去悬浮效果），颜色对比 primary 的黑底 */
+.btn.done{background:var(--soft);border-color:var(--line);color:#9aa3af;cursor:default;box-shadow:none}
+.btn.done:hover{background:var(--soft);border-color:var(--line);color:#9aa3af;box-shadow:none;transform:none}
+.btn.danger{color:var(--err)}
+.btn.danger:hover{border-color:#fca5a5;background:#fef2f2;color:#b91c1c}
+.btn[disabled]{opacity:.45;cursor:not-allowed;pointer-events:none}
+.btn.loading{position:relative;color:transparent!important}
+.btn.loading::after{content:"";position:absolute;inset:0;margin:auto;width:14px;height:14px;
+  border:2px solid #cbd2dd;border-top-color:var(--acc);border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+select.btn{padding:7px 10px}
+select.btn option{background:#fff;color:var(--txt)}
+
+/* ───── API Key 通栏工具条 ───── */
+.apikeybar{display:flex;align-items:center;gap:11px;flex-wrap:wrap;background:var(--card);
+  border:1px solid var(--line);border-radius:var(--radius);padding:12px 18px;margin-bottom:16px;
+  box-shadow:var(--shadow)}
+.kb-badge{display:inline-flex;align-items:center;gap:7px;font-weight:700;font-size:13.5px}
+.kb-badge svg{width:15px;height:15px;color:var(--acc)}
+.apikeybar code{background:var(--soft);border:1px solid var(--line);padding:5px 12px;border-radius:7px;
+  font-size:12.5px;font-family:var(--mono);max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.apikeybar input{background:var(--card);border:1px solid var(--line2);color:var(--txt);border-radius:8px;
+  padding:6px 11px;font-size:13px;width:300px;font-family:var(--mono);transition:border-color .15s,box-shadow .15s}
+.apikeybar input:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(79,70,229,.12)}
+.kb-note{margin-left:auto;color:var(--dim2);font-size:12px}
+
+/* ───── 密钥管理 ───── */
+.mini{display:inline-flex;align-items:center;background:var(--card);border:1px solid var(--line2);color:#374151;
+  border-radius:6px;padding:2px 9px;cursor:pointer;font-size:11px;font-weight:500;margin-left:5px;white-space:nowrap;
+  transition:all .15s ease;font-family:inherit}
+.mini:hover{border-color:#b9c2d0;background:var(--soft);color:var(--txt)}
+.mini.danger{color:var(--err)}
+.mini.danger:hover{border-color:#fca5a5;background:#fef2f2;color:#b91c1c}
+.kinput{background:var(--card);border:1px solid var(--line2);color:var(--txt);border-radius:8px;
+  padding:6px 11px;font-size:13px;font-family:inherit;transition:border-color .15s,box-shadow .15s}
+.kinput:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(79,70,229,.12)}
+td.kname{font-family:inherit;font-weight:600;white-space:nowrap}
+.ktext{font-size:12px}
+.knew{display:inline-flex;width:15px;height:15px;border:1px solid var(--line2);border-radius:4px;
+  align-items:center;justify-content:center;color:var(--dim);font-size:12px;line-height:1;flex:none}
+
+/* ───── 分区标签（CN / INTL，本仓库双区部署特有） ───── */
+.tag.cn{background:#eef2ff;color:#4338ca}
+.tag.intl{background:#f5f3ff;color:#7c3aed}
+.rghead{display:flex;align-items:center;gap:10px;margin:4px 0 10px}
+.rghead .rghint{color:var(--dim2);font-size:11.5px}
+.rgblock{margin-bottom:18px}
+.rgblock:last-of-type{margin-bottom:0}
+.rghint{color:var(--dim2);font-size:12px}
+
+/* ───── 今日用量汇总条 ───── */
+.usage{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:18px}
+.ucard{display:flex;align-items:center;gap:13px;background:var(--card);border:1px solid var(--line);
+  border-radius:var(--radius);padding:15px 16px;box-shadow:var(--shadow);
+  transition:transform .15s ease,box-shadow .15s ease}
+.ucard:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
+.ucard .ic{width:42px;height:42px;border-radius:10px;flex:none;
+  display:flex;align-items:center;justify-content:center}
+.ucard .ic svg{width:19px;height:19px}
+.ic-blue{background:#eef2ff;color:#4f46e5}
+.ic-violet{background:#f5f3ff;color:#7c3aed}
+.ic-green{background:#ecfdf5;color:#059669}
+.ic-orange{background:#fff7ed;color:#ea580c}
+.ic-cyan{background:#ecfeff;color:#0891b2}
+.ucard .body{min-width:0}
+.ucard .k{color:var(--dim);font-size:12px;font-weight:500}
+.ucard .v{font-size:23px;font-weight:700;margin-top:1px;font-family:var(--mono);font-variant-numeric:tabular-nums;line-height:1.3;letter-spacing:-.4px}
+.ucard .s{color:var(--dim2);font-size:11px;font-family:var(--mono);margin-top:1px}
+.s .serr{color:var(--err);font-weight:600}
+.v.ok{color:var(--ok)} .v.err{color:var(--err)} .v.warn{color:var(--warn)} .v.acc{color:var(--acc)}
+
+/* ───── 历史用量日期选择（日历弹层） ───── */
+.datewrap{position:relative}
+.datechip svg{width:13px;height:13px;flex:none;opacity:.8}
+.datechip .caret{width:9px;height:9px;opacity:.55}
+.calpop{display:none;position:absolute;top:calc(100% + 8px);right:0;z-index:60;width:296px;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-lg);
+  padding:12px 13px 10px}
+.calpop.on{display:block;animation:calin .12s ease}
+@keyframes calin{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.calhead{display:flex;align-items:center;gap:5px;margin-bottom:8px}
+.calhead b{flex:1;text-align:center;font-size:13.5px;letter-spacing:.3px}
+.calnav{border:0;background:none;cursor:pointer;width:26px;height:26px;border-radius:7px;color:var(--dim);
+  font-size:16px;line-height:1;font-family:inherit;flex:none}
+.calnav:hover{background:var(--soft);color:var(--txt)}
+.caltoday{border:1px solid var(--line2);background:var(--card);cursor:pointer;border-radius:7px;
+  padding:3px 10px;font-size:11.5px;font-weight:600;color:var(--acc);font-family:inherit;flex:none}
+.caltoday:hover{background:var(--soft)}
+.calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+.calwd{color:var(--dim2);font-size:10.5px;text-align:center;padding:2px 0 4px;font-weight:600}
+.calcell{position:relative;border:1px solid transparent;background:none;cursor:pointer;height:30px;
+  border-radius:7px;font-size:12px;font-family:var(--mono);color:var(--txt);padding:0}
+.calcell:hover{background:var(--soft)}
+.calcell.sel{background:var(--acc);color:#fff;font-weight:700}
+.calcell.has::after{content:"";position:absolute;left:50%;bottom:3px;transform:translateX(-50%);
+  width:4px;height:4px;border-radius:50%;background:var(--acc)}
+.calcell.sel.has::after{background:#fff}
+.calcell.off{color:#c3cad6;cursor:not-allowed}
+.calcell.off:hover{background:none}
+.calcell.future{color:#dde2ea;cursor:not-allowed}
+.calnote{margin-top:8px;color:var(--dim2);font-size:10.5px;text-align:center}
+
+/* ───── 概览图表:趋势柱状图 + 模型分布环形图 ───── */
+.charts{display:grid;grid-template-columns:minmax(0,7fr) minmax(320px,5fr);gap:16px;align-items:stretch}
+@media (max-width:1020px){.charts{grid-template-columns:1fr}}
+.ptabs{margin-left:auto;display:inline-flex;gap:2px;background:var(--soft2);border-radius:8px;padding:2px}
+.ptab{border:0;background:none;cursor:pointer;font-family:inherit;font-size:11px;font-weight:600;color:var(--dim);
+  padding:3px 11px;border-radius:6px;transition:all .12s ease}
+.ptab.on{background:var(--card);color:var(--acc);box-shadow:var(--shadow)}
+.trend{display:flex;align-items:stretch;gap:12px;height:216px;padding:8px 4px 0}
+.tcol{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:8px}
+.tbars{flex:1;width:100%;max-width:48px;display:flex;flex-direction:column-reverse;justify-content:flex-start;gap:3px}
+.tbar{width:100%;border-radius:4px;min-height:2px;transition:height .35s ease}
+.tbar.in{background:linear-gradient(180deg,#6366f1,#4f46e5)}
+.tbar.out{background:linear-gradient(180deg,#34d399,#10b981)}
+.tdate{font-size:10.5px;color:var(--dim2);font-family:var(--mono);white-space:nowrap}
+.tcol.today .tdate{color:var(--acc);font-weight:700}
+.dist{display:flex;align-items:center;gap:22px;flex-wrap:wrap;min-height:170px}
+.donut{position:relative;width:152px;height:152px;border-radius:50%;flex:none;
+  background:conic-gradient(var(--soft2) 0 100%)}
+.dcenter{position:absolute;inset:27px;background:var(--card);border-radius:50%;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
+.dcenter b{font-size:22px;font-weight:700;font-family:var(--mono);letter-spacing:-.5px}
+.dcenter span{font-size:11px;color:var(--dim)}
+.dleg{flex:1;min-width:190px;display:flex;flex-direction:column;gap:8px}
+.dlegrow{display:flex;align-items:center;gap:8px;font-size:12.5px}
+.dsw{width:10px;height:10px;border-radius:3px;flex:none}
+.dname{font-weight:600;min-width:0;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dmeta{color:var(--dim2);font-size:11px;font-family:var(--mono);margin-left:auto;white-space:nowrap}
+.dpct{color:var(--dim);font-size:11.5px;font-family:var(--mono);width:44px;text-align:right;flex:none}
+
+/* ───── 卡片 ───── */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px 18px;min-width:0;
+  box-shadow:var(--shadow)}
+.card h2{font-size:12px;font-weight:600;color:var(--dim);margin:0 0 13px;display:flex;align-items:center;gap:7px;
+  letter-spacing:.5px;padding-bottom:9px;border-bottom:1px solid var(--soft2)}
+.card h2 svg{width:14px;height:14px;flex:none;color:var(--acc);opacity:.9}
+.card h2 .hint{margin-left:auto;color:var(--dim2);font-size:11px;font-weight:400;letter-spacing:0}
+
+/* ───── 账号卡:头像 + 主信息 + 三列统计 ───── */
+#accounts{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+.acct{position:relative;display:flex;gap:12px;background:var(--soft);border:1px solid #eef1f5;border-radius:10px;
+  padding:13px 14px 12px 17px;margin-bottom:9px;
+  transition:border-color .15s ease,background .15s ease}
+#accounts .acct{margin-bottom:0}
+.acct:last-child{margin-bottom:0}
+.acct::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0}
+.ac-ok::before{background:#10b981}
+.ac-cool::before{background:#f59e0b}
+.ac-bad::before{background:#f87171}
+.acct:hover{border-color:var(--line2);background:#f4f6fa}
+.ahead{width:36px;height:36px;border-radius:9px;flex:none;margin-top:1px;
+  display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}
+.ac-ok .ahead{background:#ecfdf5;color:var(--ok)}
+.ac-cool .ahead{background:#fffbeb;color:var(--warn)}
+.ac-bad .ahead{background:#fef2f2;color:var(--err)}
+.amain{flex:1;min-width:0}
+.arow{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.arow b{font-size:14.5px}
+.tag{display:inline-block;padding:1.5px 9px;border-radius:20px;font-size:11px;font-weight:600}
+.tag.ok{background:#ecfdf5;color:var(--ok)}
+.tag.cool{background:#fffbeb;color:var(--warn)}
+.tag.bad{background:#fef2f2;color:var(--err)}
+.credit{margin-left:auto;color:var(--dim2);font-size:11.5px;font-family:var(--mono)}
+.credit b{color:var(--ok);font-size:16px;font-weight:700;margin-left:3px}
+.acct .uid{color:var(--dim2);font-size:11.5px;font-family:var(--mono);margin-top:1px}
+.astats{display:grid;grid-template-columns:repeat(3,1fr);margin-top:9px;padding-top:8px;
+  border-top:1px solid #eceff4}
+.astats span{padding-left:11px;border-left:1px solid #eceff4}
+.astats span:first-child{padding-left:0;border-left:none}
+.astats i{font-style:normal;display:block;color:var(--dim2);font-size:11px;line-height:1.5}
+.astats b{font-size:14px;font-weight:650;font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+/* ───── 白名单:多列网格铺满 + 工具条 ───── */
+.mtools{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.mtools .cnt{color:var(--dim);font-size:12.5px}
+.models{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:10px}
+.models label{display:flex;align-items:center;gap:9px;margin:0;cursor:pointer;font-size:13px;
+  padding:10px 13px;border:1px solid var(--line);border-radius:10px;background:var(--card);
+  transition:border-color .15s ease,background .15s ease,color .15s ease}
+.models label:hover{border-color:#c3cce0}
+.models input{accent-color:var(--acc);width:15px;height:15px;flex:none}
+.models label.on{border-color:#c7cdf7;background:#eef2ff;color:#4338ca;font-weight:500}
+
+/* ───── 签到 ───── */
+.checkinfo{background:var(--soft);border:1px solid #eef1f5;border-radius:10px;padding:12px 15px;font-size:13px}
 .checkinfo .t{color:var(--dim)}
+.crow{display:flex;align-items:baseline;gap:8px;padding:4px 0;flex-wrap:wrap}
+.crow .cname{font-weight:600}
+.crow .cmsg{color:var(--dim);font-size:12.5px}
+.crow .ccr{margin-left:auto;color:var(--dim2);font-family:var(--mono);font-size:12.5px;font-variant-numeric:tabular-nums}
+.nextcheck{margin-top:10px;background:var(--card);border:1px dashed var(--line2);border-radius:8px;
+  padding:7px 11px;font-size:12px;color:var(--dim)}
+.nextcheck b{color:var(--txt);font-family:var(--mono)}
+
+/* ───── 请求日志表 ───── */
+.tabletools{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.tabletools .note{color:var(--dim2);font-size:12px}
+.filters{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin-bottom:12px}
+.filters label{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:500;color:var(--dim);white-space:nowrap}
+.filters select.btn{max-width:190px;padding:6px 10px}
+.fcount{margin-left:auto;color:var(--dim2);font-size:12px;font-family:var(--mono)}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{background:var(--soft);color:var(--dim);font-weight:600;text-align:left;padding:8px 10px;font-size:11.5px;
+  position:sticky;top:0;white-space:nowrap;border-bottom:1px solid var(--line)}
+td{padding:8px 10px;border-top:1px solid #f1f3f7;font-family:var(--mono);
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+td.dim{color:var(--dim2)}
+tbody tr{transition:background .1s}
+tbody tr:hover{background:#f8fafc}
+td.num{text-align:right}
+.badge{display:inline-block;min-width:30px;text-align:center;padding:1px 7px;border-radius:6px;
+  font-size:11px;font-weight:700;font-family:var(--mono)}
+.badge.st-2,.badge.st-3{color:var(--ok);background:#ecfdf5}
+.badge.st-4,.badge.st-5{color:var(--err);background:#fef2f2}
+.mode{display:inline-block;padding:1px 8px;border-radius:6px;font-size:11px;font-weight:500;
+  background:var(--soft2);color:var(--dim)}
+.tablewrap{overflow:auto;max-height:680px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+
+/* ───── 请求日志分页器：首/末页常驻，中间页码超宽折叠为省略号 ───── */
+.pagerbar{display:flex;justify-content:center;align-items:center;gap:4px;margin-top:14px;flex-wrap:wrap}
+.pbtn{min-width:32px;height:32px;border:1px solid var(--line2);background:var(--card);border-radius:7px;
+  cursor:pointer;font-size:12.5px;font-family:var(--mono);color:var(--txt);padding:0 8px;
+  transition:all .12s ease;display:inline-flex;align-items:center;justify-content:center}
+.pbtn:hover:not(:disabled):not(.on){border-color:#b9c2d0;background:var(--soft)}
+.pbtn.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+.pbtn:disabled{opacity:.4;cursor:not-allowed}
+.pbtn.ell{border:none;background:none;cursor:default;color:var(--dim2);min-width:20px;padding:0}
+.pinfo{margin-left:10px;color:var(--dim2);font-size:11.5px;font-family:var(--mono)}
+
+/* ───── 停止服务遮罩：服务确认下线后自动关窗（app 窗口可关，普通标签页由遮罩兜底） ───── */
+.stopmask{position:fixed;inset:0;background:rgba(17,20,28,.94);z-index:999;display:none;
+  align-items:center;justify-content:center;color:#e5e7eb;text-align:center}
+.stopmask.on{display:flex}
+.stopmask .inbox{display:flex;flex-direction:column;align-items:center;gap:9px;padding:0 30px}
+.stopmask b{font-size:17px;letter-spacing:.3px}
+.stopmask span{font-size:12.5px;color:#9ca3af;line-height:1.7}
+.stopmask .spin{width:26px;height:26px;border:3px solid rgba(255,255,255,.15);border-top-color:#818cf8;
+  border-radius:50%;animation:stopspin .8s linear infinite}
+@keyframes stopspin{to{transform:rotate(360deg)}}
+.tablewrap table{min-width:820px}
+.empty{color:var(--dim2);text-align:center;padding:32px 0;font-size:13px}
+
+/* ───── toast ───── */
+#msg{position:fixed;right:22px;bottom:22px;background:#fff;border:1px solid var(--line);color:var(--txt);
+  padding:10px 18px;border-radius:10px;display:none;z-index:9;font-size:13px;
+  box-shadow:0 10px 32px rgba(16,24,40,.16);
+  animation:toastIn .28s cubic-bezier(.21,1.02,.73,1)}
+#msg::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--acc);
+  margin-right:8px;vertical-align:1px}
+@keyframes toastIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <h1>WorkBuddy Proxy · Admin</h1>
-  <div class="sub">127.0.0.1:8091 · Sliverkiss/workbuddy2api + 本地 admin 扩展 · <span id="uptime">–</span></div>
 
-  <div class="grid" id="stats"></div>
-  <div id="accounts"></div>
-
-  <h2>模型白名单</h2>
-  <div class="models">
-    <div id="modelList"><span style="color:var(--dim)">加载中…</span></div>
-    <div class="row" style="margin:10px 0 0">
-      <button class="btn primary" onclick="saveAllowlist()">保存白名单</button>
-      <span class="hint">不勾任何模型 = 全部放行；勾选后 /v1/models 与对话请求都只放行所选（其余 403）</span>
+<aside class="side">
+  <div class="sbrand">
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <defs><linearGradient id="lg" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+        <stop stop-color="#4f46e5"/><stop offset="1" stop-color="#9333ea"/>
+      </linearGradient></defs>
+      <rect x="1.5" y="1.5" width="21" height="21" rx="6" stroke="url(#lg)" stroke-width="1.8"/>
+      <path d="M6 14 L9.5 14 L11.5 8.5 L14.5 17 L16 14 L18 14" stroke="url(#lg)" stroke-width="1.9"
+        stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div class="t">
+      <b>WorkBuddy Proxy</b>
+      <span class="sstatus"><span class="dot" id="healthDot"></span><span id="sideStatusTxt">检测中…</span></span>
     </div>
   </div>
 
-  <h2>签到</h2>
-  <div class="checkinfo" id="checkinfo">加载中…</div>
+  <nav class="snav">
+    <a class="navitem active" data-v="overview" href="#/overview">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="9.5" rx="1.8"/><rect x="13.5" y="3" width="7.5" height="5.5" rx="1.8"/><rect x="13.5" y="12.5" width="7.5" height="8.5" rx="1.8"/><rect x="3" y="16.5" width="7.5" height="4.5" rx="1.8"/></svg>
+      运行概览</a>
+    <a class="navitem" data-v="accounts" href="#/accounts">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="3.5"/><path d="M21 21v-2a4 4 0 0 0-3-3.87"/><path d="M15.5 3.6a3.5 3.5 0 0 1 0 6.8"/></svg>
+      账号池</a>
+    <a class="navitem" data-v="keys" href="#/keys">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="16.5" r="3.5"/><path d="M10 14 20 4m-3.5.5 3 3"/></svg>
+      密钥管理</a>
+    <a class="navitem" data-v="models" href="#/models">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.3-2.9 7.3-7 9-4.1-1.7-7-4.7-7-9V6z"/><path d="M9.3 12l2 2 3.6-3.8"/></svg>
+      模型白名单</a>
+    <a class="navitem" data-v="logs" href="#/logs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></svg>
+      请求日志</a>
+  </nav>
 
-  <h2>请求日志</h2>
-  <div class="keybox">
-    <span class="k" style="color:var(--dim)">主 Key（自动路由）</span>
-    <code id="apikey">…</code>
-    <button class="btn" onclick="copyKey('apikey')">复制</button>
-    <input id="newkey" placeholder="输入新 key 后点保存" style="display:none">
-    <button class="btn" id="keybtn" onclick="toggleKeyEdit()">修改</button>
+  <div class="sfoot">
+    <button class="navitem asbtn" onclick="loadAll(this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15"/></svg>
+      刷新数据</button>
+    <button class="navitem asbtn red" onclick="doRestart()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+      重启服务</button>
+    <button class="navitem asbtn red" onclick="doStop()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+      停止服务</button>
   </div>
-  <div class="keybox">
-    <span class="tag cn">CN</span>
-    <span class="k" style="color:var(--dim)">国内额度专用</span>
-    <code id="cnkey">…</code>
-    <button class="btn" onclick="copyKey('cnkey')">复制</button>
-  </div>
-  <div class="keybox">
-    <span class="tag intl">INTL</span>
-    <span class="k" style="color:var(--dim)">国际额度专用</span>
-    <code id="intlkey">…</code>
-    <button class="btn" onclick="copyKey('intlkey')">复制</button>
+</aside>
+<div id="backdrop"></div>
+
+<main class="main">
+  <div class="mtop">
+    <button class="btn" id="menuBtn" aria-label="打开菜单"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <b>WorkBuddy Proxy</b>
   </div>
 
-  <div class="row">
-    <button class="btn primary" onclick="doCheckin()">立即签到</button>
-    <button class="btn danger" onclick="doRestart()">重启服务</button>
-    <button class="btn danger" onclick="doStop()">停止服务</button>
-    <button class="btn" onclick="loadAll()">刷新</button>
-    <select class="btn" id="limitSel" onchange="loadRequests()">
-      <option value="10">显示 10 条</option>
-      <option value="50">50 条</option>
-      <option value="100">100 条</option>
-      <option value="500">500 条</option>
-    </select>
-    <span class="hint">5 秒自动刷新 · 流式请求记录首字(TTFB)，非流式显示 – · 积分为该次请求实扣</span>
-  </div>
+  <div class="wrap">
 
-  <table id="reqTable">
-    <thead><tr><th>#</th><th>时间</th><th>模型</th><th>模式</th><th>状态</th><th>账号</th><th>首字</th><th>输入</th><th>输出</th><th>积分</th><th>耗时</th></tr></thead>
-    <tbody id="reqBody"><tr><td colspan="11" style="color:var(--dim)">暂无请求记录</td></tr></tbody>
-  </table>
-</div>
+    <section class="view on" id="view-overview">
+      <div class="pagehead">
+        <h1>运行概览</h1>
+        <span class="desc" id="uptime">–</span>
+        <span class="acts">
+          <span class="datewrap">
+            <button class="btn datechip" id="datechip" onclick="toggleCal(event)" title="选择要查看的日期">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+              <span id="datetxt">今日</span>
+              <svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="calpop" id="calpop"></div>
+          </span>
+          <button class="btn primary" id="btnCheckin" onclick="doCheckin(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M9.3 15.5l2 2 3.6-3.8"/></svg>立即签到</button>
+        </span>
+      </div>
+      <div class="usage" id="usage"><div class="empty" style="width:100%">加载中…</div></div>
+      <div class="card" style="margin-bottom:16px">
+        <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M9.3 15.5l2 2 3.6-3.8"/></svg>签到 <span class="hint">每日 09:00 / 21:00 自动</span></h2>
+        <div class="checkinfo" id="checkinfo">加载中…</div>
+      </div>
+      <div class="charts">
+        <div class="card chartcard">
+          <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20h18"/><path d="M6 20V10"/><path d="M11 20V4"/><path d="M16 20v-7"/></svg>Token 使用趋势
+            <span class="hint">最近 7 天 · 下段输入 / 上段输出</span>
+          </h2>
+          <div class="trend" id="trend"><div class="empty" style="width:100%">加载中…</div></div>
+        </div>
+        <div class="card chartcard">
+          <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 9 9h-9z"/></svg>模型分布
+            <span class="ptabs">
+              <button class="ptab on" id="ptabToday" onclick="setDistMode('today')">今日</button>
+              <button class="ptab" id="ptabTotal" onclick="setDistMode('total')">累计</button>
+            </span>
+          </h2>
+          <div class="dist" id="dist"><div class="empty" style="width:100%">加载中…</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-accounts">
+      <div class="pagehead">
+        <h1>账号池</h1>
+        <span class="desc" id="acctHint"></span>
+      </div>
+      <div class="card">
+        <div id="accounts"><div class="empty">加载中…</div></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-keys">
+      <div class="pagehead">
+        <h1>密钥管理</h1>
+        <span class="desc">主 Key · 分区专用 Key · 附加密钥并存 · 变更即时生效</span>
+        <span class="acts">
+          <button class="btn primary" onclick="createKeyFlow(this)"><span class="knew">＋</span>新建附加密钥</button>
+        </span>
+      </div>
+      <div class="card apikeybar">
+        <span class="kb-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="16.5" r="3.5"/><path d="M10 14 20 4m-3.5.5 3 3"/></svg>主 Key · 自动路由</span>
+        <code id="apikey">…</code>
+        <button class="btn" onclick="copyKey()">复制</button>
+        <input id="newkey" placeholder="输入新 key 后点保存" style="display:none">
+        <button class="btn" id="keybtn" onclick="toggleKeyEdit()">修改</button>
+        <span class="kb-note">调用 /v1 接口时的 Bearer Token · CN/INTL 两区自动路由</span>
+      </div>
+      <div class="card apikeybar">
+        <span class="kb-badge"><span class="tag cn">CN</span>国内额度专用</span>
+        <code id="cnkey">…</code>
+        <button class="btn" onclick="copyKeyEl('cnkey')">复制</button>
+        <span class="kb-note">命中即强制路由国内账号池（config.region_keys.cn）</span>
+      </div>
+      <div class="card apikeybar">
+        <span class="kb-badge"><span class="tag intl">INTL</span>国际额度专用</span>
+        <code id="intlkey">…</code>
+        <button class="btn" onclick="copyKeyEl('intlkey')">复制</button>
+        <span class="kb-note">命中即强制路由国际账号池（config.region_keys.global）</span>
+      </div>
+      <div class="card">
+        <div class="tabletools">
+          <span class="note" id="keycount"></span>
+        </div>
+        <div class="tablewrap" style="max-height:none">
+          <table id="keyTable">
+            <thead><tr>
+              <th>名称</th><th>密钥</th><th>创建时间</th><th>状态</th><th style="text-align:right">操作</th>
+            </tr></thead>
+            <tbody id="keyBody"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-models">
+      <div class="pagehead">
+        <h1>模型白名单</h1>
+        <span class="desc">不勾 = 放行全部 · 两区开关独立</span>
+        <span class="acts">
+          <button class="btn primary" onclick="saveAllowlist(this)">保存白名单</button>
+        </span>
+      </div>
+      <div class="card">
+        <div class="mtools">
+          <span class="cnt" id="mcount"></span>
+          <button class="mini" onclick="setAllModels(true)">全选</button>
+          <button class="mini" onclick="setAllModels(false)">清空（放行全部）</button>
+        </div>
+        <div id="modelList"><span class="empty">加载中…</span></div>
+        <div class="rghint" style="margin-top:13px">两区开关独立（同名模型各管各的额度，条目存为 model@cn / model@global）；不带区后缀的旧条目视为两区生效。勾选后 /v1/models 与对话请求都只放行所选（其余 403），即时生效；一个都不勾 = 放行全部模型</div>
+      </div>
+    </section>
+
+    <section class="view" id="view-logs">
+      <div class="pagehead">
+        <h1>请求日志</h1>
+        <span class="desc">双击表格展开/折叠 · 流式记录首字 TTFB</span>
+      </div>
+      <div class="card">
+        <div class="filters">
+          <label>每页
+            <select class="btn" id="limitSel" onchange="expanded=false;page=1;renderReqTable()">
+              <option value="10">10 条</option>
+              <option value="20">20 条</option>
+              <option value="50">50 条</option>
+              <option value="100">100 条</option>
+            </select></label>
+          <label>模型 <select class="btn" id="fModel" onchange="page=1;renderReqTable()"></select></label>
+          <label>账号 <select class="btn" id="fUid" onchange="page=1;renderReqTable()"></select></label>
+          <label>模式 <select class="btn" id="fMode" onchange="page=1;renderReqTable()">
+            <option value="">全部</option>
+            <option value="stream">流式</option>
+            <option value="sync">同步</option>
+          </select></label>
+          <label>状态 <select class="btn" id="fStatus" onchange="page=1;renderReqTable()">
+            <option value="">全部</option>
+            <option value="ok">成功</option>
+            <option value="4xx">4xx</option>
+            <option value="5xx">5xx</option>
+          </select></label>
+          <span class="fcount" id="fCount"></span>
+          <button class="btn" onclick="resetFilters()">重置</button>
+          <button class="btn" onclick="exportCSV()">导出 CSV</button>
+        </div>
+        <div class="tablewrap">
+          <table id="reqTable">
+            <thead><tr>
+              <th>#</th><th>时间</th><th>模型</th><th>模式</th><th>状态</th><th>账号</th>
+              <th style="text-align:right">首字</th><th style="text-align:right">输入</th>
+              <th style="text-align:right">输出</th><th style="text-align:right">积分</th><th style="text-align:right">耗时</th>
+            </tr></thead>
+            <tbody id="reqBody"><tr><td colspan="11" class="empty">暂无请求记录</td></tr></tbody>
+          </table>
+        </div>
+        <div class="pagerbar" id="pagerBar"></div>
+      </div>
+    </section>
+
+  </div>
+</main>
 <div id="msg"></div>
+<div class="stopmask" id="stopmask"><div class="inbox">
+  <div class="spin"></div>
+  <b id="stopmaskTitle">正在停止服务…</b>
+  <span id="stopmaskNote">确认服务下线后本窗口将自动关闭</span>
+</div></div>
+
 <script>
 const LS='zcode_admin_wb_key_v2';
 let key=localStorage.getItem(LS)||'';
-let expanded=false, allModels=[], allowlist=[];
+let expanded=false, allModels=[], allowlist=[], totalCredits=0, lastOverview=null;
+let apiKeys=[], keyReveal={}, creatingKey=false;
 function h(k){return {'Authorization':'Bearer '+k,'Content-Type':'application/json'}}
-async function api(path,opt){const r=await fetch(path,Object.assign({headers:h(key)},opt||{}));if(r.status===401){toast('Key 无效，先在下方填入 API Key');throw 0}return r.json()}
+async function api(path,opt){const r=await fetch(path,Object.assign({headers:h(key)},opt||{}));if(r.status===401){toast('Key 无效，先在密钥管理页填入 API Key');throw 0}return r.json()}
 function toast(m){const e=document.getElementById('msg');e.textContent=m;e.style.display='block';setTimeout(()=>e.style.display='none',2500)}
-function copyKey(id){navigator.clipboard.writeText(document.getElementById(id||'apikey').textContent);toast('已复制')}
+function copyKey(){navigator.clipboard.writeText(document.getElementById('apikey').textContent);toast('已复制')}
+function copyKeyEl(id){navigator.clipboard.writeText(document.getElementById(id).textContent);toast('已复制')}
 function esc(s){return String(s).replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}
 function fmtSec(ms){return (ms/1000).toFixed(1)+'s'}
 function fmtUp(s){if(s<60)return s+'s';if(s<3600)return Math.floor(s/60)+'m'+(s%60)+'s';return Math.floor(s/3600)+'h'+Math.floor(s%3600/60)+'m'}
-function card(k,v,cls){return `<div class="card"><div class="k">${k}</div><div class="v ${cls||''}">${v}</div></div>`}
+// fmtTok token 人类可读缩写（K/M/B 梯度，999.5 边界进位避免 1000.0k 这种丑值）：
+// <1000 原样 · <1e6 k · <1e9 M · ≥1e9 B。亿级中文注记另由 fmtYi 提供。
+function fmtTok(n){if(n==null||isNaN(n))return '0';const neg=n<0;n=Math.abs(n);
+  const f=(v,d)=>v.toFixed(d).replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'');
+  let s;
+  if(n>=999.5e6)s=f(n/1e9,2)+'B';
+  else if(n>=999.5e3)s=f(n/1e6,1)+'M';
+  else if(n>=999.5)s=f(n/1e3,1)+'k';
+  else s=String(Math.round(n));
+  return (neg?'-':'')+s}
+// fmtYi 亿级小字注记：≥1 亿时返回「≈ X.XX亿」（供卡片副标题行），不到亿级返回空串。
+function fmtYi(n){if(n==null||isNaN(n)||n<1e8)return '';
+  return '≈ '+(n/1e8).toFixed(2).replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'')+'亿'}
+const UI=[
+ ['ic-green','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v3"/><path d="M3 7v10a2 2 0 0 0 2 2h13a1 1 0 0 0 1-1v-3"/><path d="M21 9h-5a2 2 0 0 0 0 4h5z"/></svg>'],
+ ['ic-blue','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></svg>'],
+ ['ic-violet','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V9"/><path d="m8 13 4-4 4 4"/><path d="M5 4h14"/></svg>'],
+ ['ic-cyan','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v10"/><path d="m8 11 4 4 4-4"/><path d="M5 20h14"/></svg>'],
+ ['ic-orange','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.7 5.6 6.3.9-4.5 4.3 1 6.2-5.5-3-5.5 3 1-6.2L3 9.5l6.3-.9z"/></svg>'],
+ ['ic-green','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/></svg>'],
+ ['ic-blue','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18z"/></svg>']];
+function card(i,k,v,s){const ic=UI[i]||['',''];
+  return `<div class="ucard"><div class="ic ${ic[0]}">${ic[1]}</div><div class="body"><div class="k">${k}</div><div class="v">${v}</div>${s?`<div class="s">${s}</div>`:''}</div></div>`}
+
+/* —— 运行概览：卡片 + 趋势图 + 模型分布，数据来自 /admin/api/stats（持久化统计） —— */
+let statsData=null, distMode='today';
+let viewDate=null; // null=今日；'YYYY-MM-DD'=日历选中的历史某天（day_details 里的键）
+const PALETTE=['#4f46e5','#0ea5e9','#10b981','#f59e0b','#ef4444','#8b5cf6','#ec4899','#14b8a6','#f97316','#64748b'];
+const n2=x=>Number(x||0).toFixed(2);
+async function loadStats(){try{const d=await api('/admin/api/stats');statsData=d;renderOverview()}catch(e){}}
+// dayDataOf 取某天数据：今天走 today 汇总，历史走 day_details；无数据天返回零值骨架。
+function dayDataOf(date){
+  if(!statsData)return null;
+  if(date===statsData.today.date)return statsData.today;
+  return (statsData.day_details||{})[date]||{date,requests:0,errors:0,in_tok:0,out_tok:0,credit:0,ttfb_n:0,ttfb_avg_ms:0,models:[]};
+}
+// dayLabel 今天显示「今日」，历史显示 MM-DD。
+function dayLabel(date){return statsData&&date===statsData.today.date?'今日':date.slice(5)}
+function renderOverview(){
+  const tot=statsData&&statsData.total;
+  const today=statsData?statsData.today.date:null;
+  const vd=viewDate||today;
+  const t=statsData?dayDataOf(vd):null;
+  const lbl=statsData?dayLabel(vd):'今日';
+  document.getElementById('datetxt').textContent=lbl;
+  const tIn=t?t.in_tok:0, tOut=t?t.out_tok:0;
+  const rg=lastOverview&&lastOverview.regions;
+  document.getElementById('usage').innerHTML=[
+    card(2,`${lbl} Tokens`,fmtTok(tIn+tOut),[fmtYi(tIn+tOut),`输入 ${fmtTok(tIn)} / 输出 ${fmtTok(tOut)}`].filter(Boolean).join(' · ')),
+    card(3,'累计 Tokens',tot?fmtTok(tot.in_tok+tot.out_tok):'0',
+      tot?[fmtYi(tot.in_tok+tot.out_tok),`输入 ${fmtTok(tot.in_tok)} / 输出 ${fmtTok(tot.out_tok)} · 自 ${(tot.since||'').slice(5)} 起`].filter(Boolean).join(' · '):'–'),
+    card(1,`${lbl} 请求`,t?t.requests:0,t&&t.errors?`<span class="serr">失败 ${t.errors}</span>`:'全部成功'),
+    card(4,`${lbl} 实扣积分`,t?n2(t.credit):'0.00',tot?`累计 ${n2(tot.credit)}`:'累计 0.00'),
+    card(0,'剩余积分',totalCredits>0?totalCredits.toFixed(2):'0.00','全部账号合计'),
+    card(6,'CN / INTL 健康',rg?`${(rg.cn&&rg.cn.healthy)??0} / ${(rg.global&&rg.global.healthy)??0}`:'–','国内 / 国际健康账号数'),
+    card(5,'平均首字',t&&t.ttfb_avg_ms>0?(t.ttfb_avg_ms/1000).toFixed(1)+'s':'–',
+      t&&t.ttfb_n>0?`${lbl} ${t.ttfb_n} 次流式`:`${lbl}暂无流式`),
+  ].join('');
+  renderTrend();renderDist();
+}
+function renderTrend(){
+  const el=document.getElementById('trend');
+  const days=(statsData&&statsData.days)||[];
+  if(!days.length){el.innerHTML='<div class="empty" style="width:100%">暂无数据 · 统计自本版本启用后开始累积</div>';return}
+  const max=Math.max(...days.map(d=>d.in_tok+d.out_tok),1);
+  el.innerHTML=days.map(d=>{
+    const hIn=d.in_tok/max*100, hOut=d.out_tok/max*100;
+    const hi=statsData&&(d.date===statsData.today.date||d.date===viewDate);
+    return `<div class="tcol${hi?' today':''}"
+      title="${d.date} · 请求 ${d.requests}${d.errors?`（失败 ${d.errors}）`:''} · 输入 ${d.in_tok} · 输出 ${d.out_tok} tok">
+      <div class="tbars">
+        <div class="tbar in" style="height:${hIn.toFixed(1)}%"></div>
+        <div class="tbar out" style="height:${hOut.toFixed(1)}%"></div>
+      </div>
+      <div class="tdate">${d.date.slice(5)}</div>
+    </div>`}).join('');
+}
+function setDistMode(m){distMode=m;
+  document.getElementById('ptabToday').classList.toggle('on',m==='today');
+  document.getElementById('ptabTotal').classList.toggle('on',m==='total');
+  renderDist()}
+function renderDist(){
+  const el=document.getElementById('dist');
+  const tb=document.getElementById('ptabToday');
+  let list=null,lbl=distMode==='today'?'今日':'累计';
+  if(statsData){
+    if(distMode==='today'){
+      const vd=viewDate||statsData.today.date;
+      list=dayDataOf(vd).models;lbl=dayLabel(vd);
+      tb.textContent=lbl; // 「今日」tab 跟随所选日期变文案
+    }else{list=statsData.models_total;tb.textContent='今日'}
+  }
+  if(!list||!list.length){
+    el.innerHTML=`<div class="empty" style="width:100%">${distMode==='today'?lbl+'暂无请求':'暂无数据'}</div>`;return}
+  const totalTok=list.reduce((s,m)=>s+m.in_tok+m.out_tok,0)||1;
+  const totalReq=list.reduce((s,m)=>s+m.requests,0);
+  let acc=0;const segs=[];
+  const rows=list.slice(0,10).map((m,i)=>{
+    const tok=m.in_tok+m.out_tok;
+    const from=acc/totalTok*100;acc+=tok;const to=acc/totalTok*100;
+    segs.push(`${PALETTE[i%PALETTE.length]} ${from.toFixed(2)}% ${to.toFixed(2)}%`);
+    return `<div class="dlegrow">
+      <span class="dsw" style="background:${PALETTE[i%PALETTE.length]}"></span>
+      <span class="dname" title="${esc(m.model)}">${esc(m.model)}</span>
+      <span class="dmeta">${m.requests} 次 · ${fmtTok(tok)} tok</span>
+      <span class="dpct">${(tok/totalTok*100).toFixed(1)}%</span>
+    </div>`}).join('');
+  el.innerHTML=`<div class="donut" style="background:conic-gradient(${segs.join(',')})">
+      <div class="dcenter"><b>${totalReq}</b><span>${distMode==='today'?lbl+'请求':'累计请求'}</span></div>
+    </div><div class="dleg">${rows}</div>`;
+}
+
+/* —— 历史用量日历选择：有数据打点 · 超 30 天保留期置灰 · 未来禁用 —— */
+let calY=0,calM=0;
+function pad2(n){return String(n).padStart(2,'0')}
+function toggleCal(ev){
+  ev.stopPropagation();
+  if(!statsData)return;
+  const pop=document.getElementById('calpop');
+  if(!pop.classList.contains('on')){
+    const base=viewDate||statsData.today.date;
+    calY=+base.slice(0,4);calM=+base.slice(5,7)-1;
+    renderCal();
+  }
+  pop.classList.toggle('on');
+}
+function renderCal(){
+  const pop=document.getElementById('calpop');
+  const today=statsData.today.date;
+  // 30 天保留期下界（与后端 pruneLocked 对齐：只保留含今天在内最近 30 天）
+  const cut=new Date();cut.setDate(cut.getDate()-29);
+  const cutKey=cut.getFullYear()+'-'+pad2(cut.getMonth()+1)+'-'+pad2(cut.getDate());
+  const avail=new Set(statsData.available_dates||[]);
+  const startWd=new Date(calY,calM,1).getDay();
+  const dim=new Date(calY,calM+1,0).getDate();
+  let cells='';
+  for(let i=0;i<startWd;i++)cells+='<span></span>';
+  for(let d=1;d<=dim;d++){
+    const key=calY+'-'+pad2(calM+1)+'-'+pad2(d);
+    let cls='calcell',dis='',tip='';
+    if(key>today){cls+=' future';dis='disabled'}
+    else if(key<cutKey){cls+=' off';dis='disabled';tip='title="明细仅保留最近 30 天"'}
+    if(avail.has(key))cls+=' has';
+    if((viewDate||today)===key)cls+=' sel';
+    cells+=`<button class="${cls}" ${dis}${tip?' '+tip:''} onclick="pickDay('${key}')">${d}</button>`;
+  }
+  pop.innerHTML=`<div class="calhead">
+      <button class="calnav" onclick="calGo(-1,event)" title="上一月">‹</button>
+      <b>${calY} 年 ${calM+1} 月</b>
+      <button class="calnav" onclick="calGo(1,event)" title="下一月">›</button>
+      <button class="caltoday" onclick="pickDay('${today}')">今日</button>
+    </div>
+    <div class="calgrid">
+      ${['日','一','二','三','四','五','六'].map(w=>`<span class="calwd">${w}</span>`).join('')}
+      ${cells}
+    </div>
+    <div class="calnote">• 当天有请求 · 明细保留 30 天</div>`;
+}
+function calGo(dv,ev){ev.stopPropagation();calM+=dv;
+  if(calM<0){calM=11;calY--}if(calM>11){calM=0;calY++}renderCal()}
+function pickDay(key){
+  viewDate=key;
+  document.getElementById('calpop').classList.remove('on');
+  renderOverview();
+}
+document.addEventListener('click',e=>{
+  const pop=document.getElementById('calpop');
+  if(pop&&pop.classList.contains('on')&&!pop.contains(e.target))pop.classList.remove('on');
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){const pop=document.getElementById('calpop');if(pop)pop.classList.remove('on')}
+});
 
 async function loadOverview(){
   try{
     const d=await api('/admin/api/overview');
     if(d.api_key){localStorage.setItem(LS,d.api_key);key=d.api_key}
-    document.getElementById('stats').innerHTML=[
-      card('健康账号',d.healthy+' / '+d.total,d.healthy>0?'ok':'err'),
-      card('CN / INTL 健康',`${(d.regions?.cn?.healthy)??'?'} / ${(d.regions?.global?.healthy)??0}`,''),
-      card('冷却 / 禁用',d.cooling+' / '+d.disabled,d.cooling+d.disabled>0?'warn':''),
-      card('可用模型',d.models,''),
-      card('运行时长',fmtUp(d.uptime_seconds),'')
-    ].join('');
+    lastOverview=d;
+    document.getElementById('healthDot').className='dot'+(d.healthy>0?'':' err');
+    document.getElementById('sideStatusTxt').textContent=(d.healthy>0?'运行中 · ':'异常 · ')+d.healthy+'/'+d.total+' 健康';
+    document.getElementById('uptime').textContent='运行 '+fmtUp(d.uptime_seconds)+' · Redis '+(d.redis_mode||'noop');
+    setCheckinDone(!!d.checkin_done); // 跨天自动恢复可点；手动/定时签到后其他视图同步淡化
+    document.getElementById('acctHint').textContent=`${d.healthy}/${d.total} 健康 · 冷却 ${d.cooling} · 禁用 ${d.disabled} · 满载 ${d.in_flight_full}`;
     document.getElementById('apikey').textContent=d.api_key||'(未设置)';
-    document.getElementById('cnkey').textContent=d.region_keys?.cn||'(未设置)';
-    document.getElementById('intlkey').textContent=d.region_keys?.global||'(未设置)';
+    document.getElementById('cnkey').textContent=(d.region_keys&&d.region_keys.cn)||'(未设置)';
+    document.getElementById('intlkey').textContent=(d.region_keys&&d.region_keys.global)||'(未设置)';
     allModels=d.all_models||[]; allowlist=d.allowlist||[];
+    apiKeys=d.api_keys||[]; renderKeys();
+    totalCredits=(d.accounts||[]).reduce((s,a)=>s+((a.credits>0)?a.credits:0),0);
     renderModels();
     const accts=d.accounts||[];
     document.getElementById('accounts').innerHTML=accts.length?accts.map(a=>{
+      const sc=a.disabled?'bad':a.cooling?'cool':'ok';
       const st=a.disabled?'<span class="tag bad">禁用</span>':a.cooling?'<span class="tag cool">冷却</span>':'<span class="tag ok">健康</span>';
       const rg=a.region==='global'?'<span class="tag intl">INTL</span>':'<span class="tag cn">CN</span>';
-      return `<div class="acct"><b>${esc(a.nickname||'-')}</b><span style="color:var(--dim)">${(a.uid||'').slice(0,8)}</span>${rg}${st}<span>积分 <b>${a.credits??'-'}</b></span><span style="color:var(--dim)">成功 ${a.success_count??0} · 失败 ${a.fails??0}</span><span style="color:var(--dim)">在途 ${a.in_flight??0}</span></div>`;
-    }).join(''):'<div class="acct" style="color:var(--dim)">无账号，请先运行 login-workbuddy.ps1</div>';
+      const ini=esc(((a.nickname||'?').trim().charAt(0)||'?').toUpperCase());
+      return `<div class="acct ac-${sc}">
+        <div class="ahead">${ini}</div>
+        <div class="amain">
+          <div class="arow"><b>${esc(a.nickname||'-')}</b>${rg}${st}<span class="credit">积分<b>${a.credits??'-'}</b></span></div>
+          <div class="uid">${(a.uid||'').slice(0,8)}</div>
+          <div class="astats">
+            <span><i>成功</i><b>${a.success_count??0}</b></span>
+            <span><i>失败</i><b>${a.fails??0}</b></span>
+            <span><i>在途</i><b>${a.in_flight??0}</b></span>
+          </div>
+        </div></div>`;
+    }).join(''):'<div class="empty">无账号，请先运行 login-workbuddy.ps1</div>';
     const ci=document.getElementById('checkinfo');
     const rep=d.checkin;
-    if(!rep||!rep.results||!rep.results.length){ci.innerHTML=`<span class="t">本进程尚未签到过</span> · 下次自动签到：<b>${d.checkin_next||'-'}</b>（每日 09:00 / 21:00）`}
+    if(!rep||!rep.results||!rep.results.length){
+      ci.innerHTML=`<div class="t">本进程尚未签到过</div><div class="nextcheck">下次自动签到 <b>${d.checkin_next||'-'}</b> · 每日 09:00 / 21:00</div>`}
     else{
       const rows=rep.results.map(r=>{
         const tag=r.ok?'<span class="tag ok">成功</span>':'<span class="tag bad">失败</span>';
-        return `${esc(r.nickname||r.uid.slice(0,8))} ${tag} ${esc(r.msg||'')} · 积分 ${r.remain<0?'?':r.remain}`;
-      }).join('<br>');
+        return `<div class="crow"><span class="cname">${esc(r.nickname||r.uid.slice(0,8))}</span>${tag}<span class="cmsg">${esc(r.msg||'')}</span><span class="ccr">积分 ${r.remain<0?'?':r.remain}</span></div>`;
+      }).join('');
       const trig=rep.trigger==='manual'?'手动':'定时';
-      ci.innerHTML=`<span class="t">上次签到（${trig} ${rep.time}）：</span><br>${rows}<br><span class="t">下次自动签到：<b>${d.checkin_next||'-'}</b>（每日 09:00 / 21:00）</span>`;
+      ci.innerHTML=`<div class="t" style="margin-bottom:2px">上次签到（${trig} ${rep.time}）</div>${rows}
+        <div class="nextcheck">下次自动签到 <b>${d.checkin_next||'-'}</b> · 每日 09:00 / 21:00</div>`;
     }
+    if(statsData)renderOverview(); // totalCredits/regions 刷新后同步剩余积分与 CN/INTL 卡
   }catch(e){}
 }
 
+function updateMcount(){
+  const boxes=[...document.querySelectorAll('#modelList input')];
+  const on=boxes.filter(c=>c.checked).length;
+  const el=document.getElementById('mcount');
+  if(el)el.textContent=boxes.length?`已选 ${on} / 共 ${boxes.length} 个模型`:'暂无可用模型';
+}
+function setAllModels(on){
+  document.querySelectorAll('#modelList input').forEach(c=>{
+    c.checked=on;c.parentElement.classList.toggle('on',on)});
+  updateMcount();
+}
 function renderModels(){
   const box=document.getElementById('modelList');
   const cn=allModels.filter(m=>(m.region??'cn')==='cn');
@@ -165,26 +824,121 @@ function renderModels(){
     const id=m.id??m;
     const storeId=rg==='global'?id+'@global':id+'@cn';
     const on=allowlist.length===0||allowlist.includes(id)||allowlist.includes(storeId);
-    return `<label><input type="checkbox" value="${esc(storeId)}" ${on?'checked':''}>${esc(id)}</label>`;
+    return `<label class="${on?'on':''}"><input type="checkbox" value="${esc(storeId)}" ${on?'checked':''} onchange="this.parentElement.classList.toggle('on',this.checked);updateMcount()">${esc(id)}</label>`;
+  };
+  const group=(title,tagCls,list,rg,hint)=>{
+    if(!list.length)return '';
+    return `<div class="rghead"><span class="tag ${tagCls}">${title}</span><span class="rghint">${list.length} 个模型 · ${hint}</span></div>
+      <div class="models rgblock">${list.map(m=>item(m,rg)).join('')}</div>`;
   };
   box.innerHTML=
-    (cn.length?`<div class="rg-title"><span class="tag cn">CN 国内区</span><span class="hint">${cn.length} 个模型 · 国内额度</span></div><div class="rg-block">${cn.map(m=>item(m,'cn')).join('')}</div>`:'')+
-    (intl.length?`<div class="rg-title"><span class="tag intl">INTL 国际区</span><span class="hint">${intl.length} 个模型 · 国际额度</span></div><div class="rg-block">${intl.map(m=>item(m,'global')).join('')}</div>`:'')+
-    '<div class="hint">两区开关独立（同名模型各管各的额度）；不带区后缀的旧条目视为两区生效。不勾任何 = 全部放行</div>';
+    group('CN 国内区','cn',cn,'cn','国内额度')+
+    group('INTL 国际区','intl',intl,'global','国际额度')+
+    (!cn.length&&!intl.length?'<span class="empty">暂无可用模型</span>':'');
+  updateMcount();
 }
-async function saveAllowlist(){
-  const sel=[...new Set([...document.querySelectorAll('#modelList input:checked')].map(c=>c.value))];
-  const d=await api('/admin/api/models',{method:'POST',body:JSON.stringify({allowlist:sel})});
-  if(d.ok){allowlist=sel;toast(sel.length?`白名单已保存（${sel.length} 条，即时生效）`:'白名单已清空 = 放行全部');loadOverview()}
+async function saveAllowlist(btn){
+  btn.classList.add('loading');btn.disabled=true;
+  try{
+    const sel=[...new Set([...document.querySelectorAll('#modelList input:checked')].map(c=>c.value))];
+    const d=await api('/admin/api/models',{method:'POST',body:JSON.stringify({allowlist:sel})});
+    if(d.ok){allowlist=sel;toast(sel.length?`白名单已保存（${sel.length} 条，即时生效）`:'白名单已清空 = 放行全部');loadOverview()}
+  }finally{btn.classList.remove('loading');btn.disabled=false}
 }
 
+/* —— 请求日志：数据全量在前端，筛选与分页纯客户端做，不动后端 —— */
+let reqsCache=[], page=1;
+function fv(id){return document.getElementById(id).value}
+function fillSel(id,vals){
+  const el=document.getElementById(id),cur=el.value;
+  el.innerHTML='<option value="">全部</option>'+
+    vals.map(v=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(v)}</option>`).join('');
+}
+function rebuildFilterOptions(){
+  fillSel('fModel',[...new Set(reqsCache.map(r=>r.model))].sort());
+  fillSel('fUid',[...new Set(reqsCache.map(r=>r.uid||'-'))].sort());
+}
+function filteredReqs(){
+  const fm=fv('fModel'),fu=fv('fUid'),mo=fv('fMode'),st=fv('fStatus');
+  return reqsCache.filter(r=>
+    (!fm||r.model===fm)&&(!fu||(r.uid||'-')===fu)&&(!mo||r.mode===mo)&&
+    (!st||(st==='ok'?r.status<400:st==='4xx'?(r.status>=400&&r.status<500):r.status>=500)));
+}
+function resetFilters(){
+  ['fModel','fUid','fMode','fStatus'].forEach(id=>document.getElementById(id).value='');
+  page=1;renderReqTable();
+}
+// pageSize 每页条数：双击展开态一页全显；否则取「每页」下拉。
+function pageSize(){
+  if(expanded)return Math.max(reqsCache.length,1);
+  return +document.getElementById('limitSel').value||10;
+}
+// pageList 分页按钮序列：首/末页常驻，当前页前后各留一页，其余折叠为省略号。
+function pageList(cur,total){
+  if(total<=7)return Array.from({length:total},(_,i)=>i+1);
+  if(cur<=4)return [1,2,3,4,5,'…',total];
+  if(cur>=total-3)return [1,'…',total-4,total-3,total-2,total-1,total];
+  return [1,'…',cur-1,cur,cur+1,'…',total];
+}
+function goToPage(p){page=p;renderReqTable()}
+function renderPager(total){
+  const bar=document.getElementById('pagerBar');
+  if(expanded||total<=1){bar.innerHTML='';return}
+  let html=`<button class="pbtn" ${page===1?'disabled':''} onclick="goToPage(1)" title="第一页">«</button>`+
+    `<button class="pbtn" ${page===1?'disabled':''} onclick="goToPage(${page-1})" title="上一页">‹</button>`;
+  for(const it of pageList(page,total)){
+    html+=it==='…'?'<span class="pbtn ell">…</span>'
+      :`<button class="pbtn${it===page?' on':''}" onclick="goToPage(${it})">${it}</button>`;
+  }
+  html+=`<button class="pbtn" ${page===total?'disabled':''} onclick="goToPage(${page+1})" title="下一页">›</button>`+
+    `<button class="pbtn" ${page===total?'disabled':''} onclick="goToPage(${total})" title="最后一页">»</button>`+
+    `<span class="pinfo">第 ${page} / ${total} 页</span>`;
+  bar.innerHTML=html;
+}
+function renderReqTable(){
+  const list=filteredReqs();
+  const ps=Math.max(1,pageSize());
+  const total=Math.max(1,Math.ceil(list.length/ps));
+  // 5s 自动刷新/筛选后数据变少时钳回有效页，避免空页
+  if(page>total)page=total;
+  if(page<1)page=1;
+  const rows=list.slice((page-1)*ps,page*ps).map(r=>`<tr>
+      <td class="dim">${r.seq}</td><td class="dim">${r.time}</td><td>${esc(r.model)}</td><td><span class="mode">${r.mode}</span></td>
+      <td><span class="badge st-${String(r.status)[0]}">${r.status}</span></td><td class="dim">${r.uid||'-'}</td>
+      <td class="num">${r.ttfb_ms<0?'-':fmtSec(r.ttfb_ms)}</td>
+      <td class="num">${r.in_toks<0?'-':fmtTok(r.in_toks)}</td>
+      <td class="num">${r.out_toks<0?'-':fmtTok(r.out_toks)}</td>
+      <td class="num">${r.credit<0?'-':r.credit}</td>
+      <td class="num">${(r.total_ms/1000).toFixed(1)}s</td></tr>`).join('');
+  document.getElementById('reqBody').innerHTML=rows||'<tr><td colspan="11" class="empty">暂无请求记录</td></tr>';
+  renderPager(total);
+  document.getElementById('fCount').textContent=`${list.length}/${reqsCache.length} 条 · 5 秒自动刷新 · 环形缓冲 500 条跨重启保留`;
+}
 async function loadRequests(){
   try{
-    const limit=expanded?document.getElementById('limitSel').value:10;
-    const d=await api('/admin/api/requests?limit='+limit);
-    const rows=(d.requests||[]).map(r=>`<tr><td>${r.seq}</td><td>${r.time}</td><td>${esc(r.model)}</td><td>${r.mode}</td><td class="st-${String(r.status)[0]}">${r.status}</td><td>${r.uid||'-'}</td><td>${r.ttfb_ms<0?'-':fmtSec(r.ttfb_ms)}</td><td>${r.in_toks<0?'-':r.in_toks}</td><td>${r.out_toks<0?'-':r.out_toks}</td><td>${r.credit<0?'-':r.credit}</td><td>${(r.total_ms/1000).toFixed(1)}s</td></tr>`).join('');
-    document.getElementById('reqBody').innerHTML=rows||'<tr><td colspan="11" style="color:var(--dim)">暂无请求记录</td></tr>';
+    // 固定拉全量（环形缓冲上限 500）：翻页/切每页条数在前端即时完成，不再回头请求
+    const d=await api('/admin/api/requests?limit=500');
+    reqsCache=d.requests||[];
+    rebuildFilterOptions();
+    renderReqTable();
   }catch(e){}
+}
+function csvCell(v){return '"'+String(v).replace(/"/g,'""')+'"'}
+function exportCSV(){
+  const list=filteredReqs();
+  if(!list.length)return toast('当前筛选无数据可导出');
+  const lines=[['时间','模型','模式','状态','账号','首字ms','输入','输出','积分','耗时ms'].join(',')]
+    .concat(list.map(r=>[
+      csvCell(r.time),csvCell(r.model),r.mode,r.status,csvCell(r.uid||'-'),
+      r.ttfb_ms<0?'':r.ttfb_ms,r.in_toks<0?'':r.in_toks,r.out_toks<0?'':r.out_toks,
+      r.credit<0?'':r.credit,r.total_ms].join(',')));
+  const blob=new Blob(['\ufeff'+lines.join('\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='requests-'+new Date().toISOString().slice(0,10)+'.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast(`已导出 ${list.length} 条`);
 }
 document.getElementById('reqTable').addEventListener('dblclick',()=>{expanded=!expanded;loadRequests();toast(expanded?'已展开全部':'已折叠')});
 
@@ -198,12 +952,140 @@ function toggleKeyEdit(){
     });
   }
 }
-async function doCheckin(){const d=await api('/admin/api/checkin',{method:'POST'});toast(d.ok?'签到已触发，几秒后自动刷新':d.msg);setTimeout(loadAll,4000)}
+
+/* —— 附加密钥管理 —— */
+function maskKeyText(k){return k.length>16?k.slice(0,11)+'••••••'+k.slice(-4):k}
+function keyById(id){return id==='__main__'?key:(apiKeys.find(k=>k.id===id)||{}).key||''}
+function renderKeys(){
+  if(creatingKey)return; // 新建表单打开期间不重绘，避免 5s 自动刷新冲掉输入行
+  const kc=document.getElementById('keycount');
+  if(kc)kc.textContent=apiKeys.length?`共 ${apiKeys.length} 把附加密钥`:'暂无附加密钥（主 Key 与分区 Key 见上方，不参与增删）';
+  const row=(id,name,kkey,created,enabled,builtin)=>{
+    const shown=keyReveal[id];
+    return `<tr>
+      <td class="kname">${esc(name)}</td>
+      <td><span class="ktext">${esc(shown?kkey:maskKeyText(kkey))}</span>
+        <button class="mini" onclick="toggleKeyReveal('${id}')">${shown?'隐藏':'显示'}</button>
+        <button class="mini" onclick="copyKeyById('${id}')">复制</button></td>
+      <td class="dim">${esc(created||'–')}</td>
+      <td>${enabled?'<span class="tag ok">启用</span>':'<span class="tag bad">停用</span>'}</td>
+      <td class="num">${builtin?'<span class="dim" style="font-family:inherit;font-size:11px">内置</span>'
+        :`<button class="mini" onclick="toggleExtraKey('${id}',${!enabled})">${enabled?'停用':'启用'}</button>
+          <button class="mini danger" onclick="deleteExtraKey('${id}')">删除</button>`}</td>
+    </tr>`};
+  const rows=[row('__main__','主 Key',key,'',true,true)]
+    .concat(apiKeys.map(k=>row(k.id,k.name||'未命名',k.key,k.created_at,!!k.enabled,false)));
+  document.getElementById('keyBody').innerHTML=rows.join('');
+}
+function toggleKeyReveal(id){keyReveal[id]=!keyReveal[id];renderKeys()}
+function copyKeyById(id){navigator.clipboard.writeText(keyById(id));toast('已复制')}
+function createKeyFlow(){
+  if(creatingKey)return;creatingKey=true;
+  const tb=document.getElementById('keyBody');
+  const form=document.createElement('tr');
+  form.id='keyFormRow';
+  form.innerHTML=`<td colspan="5" style="padding:10px 12px">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <input id="newKeyName" class="kinput" placeholder="密钥备注名（如：我的测试机）" style="flex:1;min-width:200px">
+      <button class="btn primary" onclick="submitCreateKey(this)">创建</button>
+      <button class="btn" onclick="cancelCreateKey()">取消</button>
+    </div></td>`;
+  tb.prepend(form);
+  document.getElementById('newKeyName').focus();
+}
+function cancelCreateKey(){creatingKey=false;renderKeys()}
+async function submitCreateKey(btn){
+  const name=document.getElementById('newKeyName').value.trim();
+  btn.classList.add('loading');btn.disabled=true;
+  try{
+    const d=await api('/admin/api/keys/create',{method:'POST',body:JSON.stringify({name})});
+    if(d.ok){creatingKey=false;keyReveal[d.key.id]=true;apiKeys=apiKeys.concat([d.key]);toast('密钥已创建，立即可用');renderKeys()}
+    else{toast(d.msg||'创建失败');btn.classList.remove('loading');btn.disabled=false}
+  }catch(e){btn.classList.remove('loading');btn.disabled=false}
+}
+async function toggleExtraKey(id,enabled){
+  const d=await api('/admin/api/keys/update',{method:'POST',body:JSON.stringify({id,enabled})});
+  if(d.ok){toast(enabled?'已启用（即时生效）':'已停用（该密钥立即 401）');loadOverview()}else toast(d.msg||'操作失败');
+}
+async function deleteExtraKey(id){
+  if(!confirm('确定删除该密钥？删除后使用它的请求将立即 401，且无法恢复。'))return;
+  const d=await api('/admin/api/keys/delete',{method:'POST',body:JSON.stringify({id})});
+  if(d.ok){toast('密钥已删除');loadOverview()}else toast(d.msg||'删除失败');
+}
+// setCheckinDone 按后端 checkin_done 同步「立即签到」按钮三态：
+// 正常（可点） / 签到中（busy，不覆盖） / 今日已签到（淡化+禁用）。
+function setCheckinDone(done){
+  const b=document.getElementById('btnCheckin');
+  if(!b||b.dataset.busy==='1')return;
+  b.disabled=!!done;
+  b.classList.toggle('done',!!done);
+  b.innerHTML=done
+    ?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>今日已签到'
+    :'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M9.3 15.5l2 2 3.6-3.8"/></svg>立即签到';
+}
+async function doCheckin(btn){
+  if(btn.dataset.busy==='1')return;
+  btn.dataset.busy='1';btn.disabled=true;btn.classList.add('loading');
+  try{
+    // 接口为同步执行：响应返回时签到已完成，无需再等轮询
+    const d=await api('/admin/api/checkin',{method:'POST'});
+    toast(d.ok?'签到完成':(d.msg||'签到失败'));
+  }catch(e){toast('签到请求失败')}
+  btn.dataset.busy='0';
+  btn.classList.remove('loading');
+  loadAll(); // 立即刷新：setCheckinDone 依最新 checkin_done 置态（有成功→淡化；全失败→恢复可重试）
+}
 async function doRestart(){if(!confirm('重启服务？（看门狗会自动拉起，约 5 秒）'))return;await api('/admin/api/restart',{method:'POST'});toast('重启中…');setTimeout(()=>location.reload(),6000)}
-async function doStop(){if(!confirm('确定要停止服务吗？\n停止后需手动运行 start-workbuddy.cmd 重新启动。'))return;const d=await api('/admin/api/stop',{method:'POST'});toast(d.ok?'停止中…服务即将关闭（用 start-workbuddy.cmd 恢复）':d.msg)}
-function loadAll(){loadOverview();loadRequests()}
+// doStop 停止服务：确认后端真正下线（healthz 连不上）即自动关闭本窗口。
+// Chrome --app 应用窗口可被 window.close() 关闭；普通标签页会被浏览器拦截，
+// 由遮罩兜底提示手动关闭。
+async function doStop(){
+  if(!confirm('确定要停止服务吗？\n停止后本窗口将自动关闭；需手动运行 start-workbuddy.cmd 重新启动。'))return;
+  try{await api('/admin/api/stop',{method:'POST'})}catch(e){}
+  const mask=document.getElementById('stopmask');
+  mask.classList.add('on');
+  const t0=Date.now();
+  const tick=()=>{
+    fetch('/healthz',{cache:'no-store'}).then(r=>{
+      // 仍有应答：stop-helper 的延迟窗口，继续等；超 20s 视为停止失败
+      if(Date.now()-t0>20000){
+        document.getElementById('stopmaskTitle').textContent='服务未能停止';
+        document.getElementById('stopmaskNote').innerHTML='请查看服务日志排查，或改用 stop-workbuddy.cmd<br><b style="cursor:pointer" onclick="location.reload()">返回页面</b>';
+        document.querySelector('#stopmask .spin').style.display='none';
+        return;
+      }
+      setTimeout(tick,400);
+    }).catch(()=>{
+      // 连接被拒 = 服务进程已退出：关窗（多次尝试，普通标签页关不掉则遮罩兜底）
+      document.getElementById('stopmaskTitle').textContent='服务已停止';
+      document.getElementById('stopmaskNote').textContent='窗口即将自动关闭；如未关闭请手动关闭（start-workbuddy.cmd 可重新启动）';
+      [0,800,2000,4000].forEach(d=>setTimeout(()=>{try{window.close()}catch(e){}},d));
+    });
+  };
+  tick();
+}
+async function loadAll(btn){
+  if(btn){btn.classList.add('loading');btn.disabled=true}
+  try{loadOverview();loadRequests();loadStats()}
+  finally{if(btn){btn.classList.remove('loading');btn.disabled=false}}
+}
+
+/* —— 侧边栏路由：#/视图名 切换页面，浏览器前进/后退可用 —— */
+const VIEWS=['overview','accounts','keys','models','logs'];
+function route(){
+  let v=(location.hash||'').replace(/^#\/?/,'')||'overview';
+  if(!VIEWS.includes(v))v='overview';
+  document.querySelectorAll('.view').forEach(el=>el.classList.toggle('on',el.id==='view-'+v));
+  document.querySelectorAll('.navitem[data-v]').forEach(a=>a.classList.toggle('active',a.dataset.v===v));
+  document.body.classList.remove('navopen');
+  scrollTo(0,0);
+}
+window.addEventListener('hashchange',route);
+document.getElementById('menuBtn').addEventListener('click',()=>document.body.classList.toggle('navopen'));
+document.getElementById('backdrop').addEventListener('click',()=>document.body.classList.remove('navopen'));
+
 if(!key){const inp=document.getElementById('newkey');inp.style.display='inline-block';document.getElementById('keybtn').textContent='保存'}
-loadAll();setInterval(loadAll,5000);
+route();loadAll();setInterval(loadAll,5000);
 </script>
 </body>
 </html>

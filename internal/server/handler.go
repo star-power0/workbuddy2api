@@ -66,6 +66,9 @@ type Config struct {
 	// RegionKeys 分区 key（可选）：命中 cn/global 专属 key 的请求强制路由对应区池；
 	// 主 key 自动路由。零值 = 仅主 key 语义。
 	RegionKeys RegionKeys
+	// APIKeys 附加密钥列表（admin 页管理，存 config.json api_keys）：与主 key 并存，
+	// 任一启用项命中即放行，语义等同主 key（两区自动路由）。整体原子替换（引用不可变，并发读安全）。
+	APIKeys []APIKeyEntry
 	// Admin 状态页依赖（可零值：对应能力降级）。
 	Admin AdminExtras
 }
@@ -114,6 +117,15 @@ func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			}
 			key := strings.TrimPrefix(authz, "Bearer ")
 			region, matched := h.cfg.RegionKeys.resolveRegion(key)
+			if !matched {
+				// 附加密钥列表：任一启用项命中即放行（语义等同主 key，无区域限定）。
+				for _, k := range h.cfg.APIKeys {
+					if k.Enabled && k.Key == key {
+						matched = true
+						break
+					}
+				}
+			}
 			if !matched {
 				writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
 				return

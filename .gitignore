@@ -12,7 +12,7 @@ data/
 # Windows build artifacts
 /*.exe
 # 二进制热替换备份（旧进程仍持有句柄，重启后才可删；勿提交 12MB 陈旧二进制）
-/*.exe.old
+/*.exe.*
 
 # Config with secrets (use config.example.json)
 config.json
