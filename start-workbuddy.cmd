@@ -15,7 +15,7 @@ REM -- pre-check: already running? (any HTTP answer counts) --
 if %errorlevel%==0 (
     echo [!] Service already running. Nothing to do.
     echo.
-    timeout /t 5 >nul
+    C:\Windows\System32\ping.exe -n 6 127.0.0.1 >nul
     exit /b 0
 )
 
@@ -23,7 +23,7 @@ REM -- pre-check: auths dir has credentials? --
 if not exist "A:\workspace\workbuddy2api\auths\*.json" (
     echo [!] No account logged in yet. Run login-workbuddy.ps1 first.
     echo.
-    timeout /t 8 >nul
+    C:\Windows\System32\ping.exe -n 9 127.0.0.1 >nul
     exit /b 1
 )
 
@@ -38,7 +38,7 @@ set /a tries=0
 if %errorlevel%==0 goto started
 set /a tries+=1
 if %tries% geq 15 goto failed
-timeout /t 1 >nul
+C:\Windows\System32\ping.exe -n 2 127.0.0.1 >nul
 goto waitloop
 
 :started
@@ -68,7 +68,7 @@ if defined CHROME (
 
 echo.
 echo Auto-close in 5s...
-timeout /t 5 >nul
+C:\Windows\System32\ping.exe -n 6 127.0.0.1 >nul
 exit /b 0
 
 :failed
@@ -78,5 +78,5 @@ echo   [FAIL] Service not up within 15s. Check log:
 echo   A:\workspace\workbuddy2api\data\watchdog.log
 echo ============================================================
 echo.
-timeout /t 10 >nul
+C:\Windows\System32\ping.exe -n 11 127.0.0.1 >nul
 exit /b 1

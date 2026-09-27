@@ -11,5 +11,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "A:\workspace\workbuddy2api\
 
 echo.
 echo Auto-close in 3s...
-timeout /t 3 >nul
+C:\Windows\System32\ping.exe -n 4 127.0.0.1 >nul
 exit /b 0
