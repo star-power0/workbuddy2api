@@ -72,6 +72,9 @@ docker compose up -d --build
 
 ### 4. 验证
 
+> **端口以 `config.json` 的 `listen` 为准**：本机脚本部署为 `127.0.0.1:8091`，出厂默认（Docker / `config.example.json`）为 `:7863`。下方示例沿用上游默认端口，本机执行时请替换为 8091。
+
+
 ```bash
 # 模型列表
 curl -s http://localhost:7863/v1/models -H "Authorization: Bearer your-api-key"
