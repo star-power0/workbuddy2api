@@ -626,6 +626,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			st.status = status
 			kind := upstream.Classify(status, string(respBody))
 			lastErr = &upstream.Error{Kind: kind, Status: status, Msg: string(respBody)}
+			// 400 means the request body itself is invalid (e.g. model_param_invalid);
+			// another account would fail identically, so pass the upstream status and
+			// body straight through instead of burning the rotation budget and then
+			// reporting a misleading 503.
+			if status == http.StatusBadRequest {
+				fail(acct.UID)
+				writeUpstreamClientError(w, status, respBody)
+				return
+			}
 			h.applyErrorPolicy(acct.UID, kind)
 			fail(acct.UID)
 			continue
@@ -734,4 +743,16 @@ func writeOpenAIError(w http.ResponseWriter, status int, code, msg string) {
 			"code":    code,
 		},
 	})
+}
+
+// writeUpstreamClientError passes an upstream client error (the request itself is
+// invalid, so retrying on another account cannot help) through to the caller.
+// The raw upstream body is kept in message so the real cause (e.g.
+// model_param_invalid) survives for the caller to act on.
+func writeUpstreamClientError(w http.ResponseWriter, status int, body []byte) {
+	msg := strings.TrimSpace(string(body))
+	if msg == "" {
+		msg = http.StatusText(status)
+	}
+	writeOpenAIError(w, status, "upstream_client_error", msg)
 }
