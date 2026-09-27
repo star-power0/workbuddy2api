@@ -1,5 +1,30 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-09-27 · v18.4：上游 400 直接透传，不再误报 503
+
+### 问题
+- 上游返回 400（如 `model_param_invalid`）时，轮转循环按通用 4xx 处理去换号重试；
+  请求体没变、换号必然同样失败，MaxRotate 耗尽后落到兜底 `no_healthy_account` → 客户端收到 503。
+- 后果：① 真实原因（请求参数非法）被 503 掩盖，客户端误判为服务端故障并重试；
+  ② 单账号区池下每次白耗一轮上游往返（线上实测 total=14.0s）。
+  线上实例：18:03:25 / 18:05:43 各一次，stderr 记 `upstream 400 client`，stdout 记 `503`。
+
+### 修复
+- `internal/server/handler.go` 轮转循环：`status == 400` 时不再 continue 换号，直接把上游状态码与
+  响应体原文包装成 OpenAI 错误格式透传（`code=upstream_client_error`），并解绑该会话粘性。
+- 新增 `writeUpstreamClientError`；401/403/404/429/5xx 等仍按原策略轮转 / 冷却 / 熔断，行为不变。
+- `handler_test.go`：`TestChatHTTP4xxClientDoesNotPenalize` 断言由「期望 503」改为「期望 400 且透传原文」。
+
+## 2026-09-25 · v18.3：签到按钮首屏不再闪烁
+
+### 改动（仅 admin 页前端）
+- 旧问题：打开页面头几秒「立即签到」按钮先以可点形态闪现，overview 异步返回后才刷成「今日已签到」。
+- 签到状态（checkin_done + 签到报告 + 下次签到时间）按日期键控缓存到 localStorage；
+  打开页面瞬间先用当天缓存渲染按钮与签到卡片，后台轮询静默刷新（kuku2api 同款方案）。
+- 无缓存/跨天时首屏为中性"签到状态…"（禁用态），不误导为可点。
+- 顺带：checkinfo 卡片渲染提取为 renderCheckinCard（loadOverview 与缓存恢复共用）。
+
+
 ## 2026-09-19 · v18.2：Token 数字格式化改 K/M/B 梯度 + 亿级小字注记
 
 ### 改动（仅 admin 页前端）
@@ -621,7 +646,7 @@
 - 产物：`workbuddy-proxy.exe`（11.3MB）+ `wb-login.exe` / `wb-credit.exe` / `wb-signin.exe`（各 ~8.6MB）
 
 ### 配置
-- `config.json`：监听 `127.0.0.1:8091`（与 zcode-api 8090 并存），api_key `<REDACTED-API-KEY>`，auth_dir `./auths`
+- `config.json`：监听 `127.0.0.1:8091`（与 zcode-api 8090 并存），api_key 见 config.json（不入库），auth_dir `./auths`
 - 账号：star（uid <uid>-77d4-490e-97c8-9e1b674721e6），token 有效期约 59 天，积分 700/700
 - 自动签到：每日 09:00 / 21:00（上游内置 scheduler）
 

@@ -412,7 +412,7 @@ td.num{text-align:right}
             </button>
             <div class="calpop" id="calpop"></div>
           </span>
-          <button class="btn primary" id="btnCheckin" onclick="doCheckin(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M9.3 15.5l2 2 3.6-3.8"/></svg>立即签到</button>
+          <button class="btn primary" id="btnCheckin" onclick="doCheckin(this)" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M9.3 15.5l2 2 3.6-3.8"/></svg>立即签到</button>
         </span>
       </div>
       <div class="usage" id="usage"><div class="empty" style="width:100%">加载中…</div></div>
@@ -786,19 +786,8 @@ async function loadOverview(){
           </div>
         </div></div>`;
     }).join(''):'<div class="empty">无账号，请先运行 login-workbuddy.ps1</div>';
-    const ci=document.getElementById('checkinfo');
-    const rep=d.checkin;
-    if(!rep||!rep.results||!rep.results.length){
-      ci.innerHTML=`<div class="t">本进程尚未签到过</div><div class="nextcheck">下次自动签到 <b>${d.checkin_next||'-'}</b> · 每日 09:00 / 21:00</div>`}
-    else{
-      const rows=rep.results.map(r=>{
-        const tag=r.ok?'<span class="tag ok">成功</span>':'<span class="tag bad">失败</span>';
-        return `<div class="crow"><span class="cname">${esc(r.nickname||r.uid.slice(0,8))}</span>${tag}<span class="cmsg">${esc(r.msg||'')}</span><span class="ccr">积分 ${r.remain<0?'?':r.remain}</span></div>`;
-      }).join('');
-      const trig=rep.trigger==='manual'?'手动':'定时';
-      ci.innerHTML=`<div class="t" style="margin-bottom:2px">上次签到（${trig} ${rep.time}）</div>${rows}
-        <div class="nextcheck">下次自动签到 <b>${d.checkin_next||'-'}</b> · 每日 09:00 / 21:00</div>`;
-    }
+    renderCheckinCard(d.checkin,d.checkin_next);
+    cacheCheckin(d);
     if(statsData)renderOverview(); // totalCredits/regions 刷新后同步剩余积分与 CN/INTL 卡
   }catch(e){}
 }
@@ -1012,6 +1001,33 @@ async function deleteExtraKey(id){
   const d=await api('/admin/api/keys/delete',{method:'POST',body:JSON.stringify({id})});
   if(d.ok){toast('密钥已删除');loadOverview()}else toast(d.msg||'删除失败');
 }
+// —— 签到状态 localStorage 缓存（按日期键控）：打开页面秒出按钮/卡片状态，消除首屏闪烁 ——
+const WB_CI='zcode_admin_wb_checkin_v1';
+function todayKey(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function cacheCheckin(d){
+  try{localStorage.setItem(WB_CI,JSON.stringify({date:todayKey(),checkin_done:!!d.checkin_done,checkin:d.checkin||null,checkin_next:d.checkin_next||null}))}catch(e){}
+}
+function renderCheckinCard(rep,next){
+  const ci=document.getElementById('checkinfo');
+  if(!rep||!rep.results||!rep.results.length){
+    ci.innerHTML=`<div class="t">本进程尚未签到过</div><div class="nextcheck">下次自动签到 <b>${next||'-'}</b> · 每日 09:00 / 21:00</div>`}
+  else{
+    const rows=rep.results.map(r=>{
+      const tag=r.ok?'<span class="tag ok">成功</span>':'<span class="tag bad">失败</span>';
+      return `<div class="crow"><span class="cname">${esc(r.nickname||r.uid.slice(0,8))}</span>${tag}<span class="cmsg">${esc(r.msg||'')}</span><span class="ccr">积分 ${r.remain<0?'?':r.remain}</span></div>`;
+    }).join('');
+    const trig=rep.trigger==='manual'?'手动':'定时';
+    ci.innerHTML=`<div class="t" style="margin-bottom:2px">上次签到（${trig} ${rep.time}）</div>${rows}
+      <div class="nextcheck">下次自动签到 <b>${next||'-'}</b> · 每日 09:00 / 21:00</div>`;
+  }
+}
+function restoreCheckinCached(){
+  try{
+    const c=JSON.parse(localStorage.getItem(WB_CI)||'null');
+    if(c&&c.date===todayKey()){setCheckinDone(!!c.checkin_done);renderCheckinCard(c.checkin,c.checkin_next);return true}
+  }catch(e){}
+  return false
+}
 // setCheckinDone 按后端 checkin_done 同步「立即签到」按钮三态：
 // 正常（可点） / 签到中（busy，不覆盖） / 今日已签到（淡化+禁用）。
 function setCheckinDone(done){
@@ -1085,7 +1101,7 @@ document.getElementById('menuBtn').addEventListener('click',()=>document.body.cl
 document.getElementById('backdrop').addEventListener('click',()=>document.body.classList.remove('navopen'));
 
 if(!key){const inp=document.getElementById('newkey');inp.style.display='inline-block';document.getElementById('keybtn').textContent='保存'}
-route();loadAll();setInterval(loadAll,5000);
+route();restoreCheckinCached();loadAll();setInterval(loadAll,5000);
 </script>
 </body>
 </html>

@@ -8,7 +8,7 @@
 |---|---|
 | 上游来源 | Sliverkiss/workbuddy2api（Go，本地补丁维护，改动见 CHANGELOG.md） |
 | 服务地址 | `http://127.0.0.1:8091/v1`（OpenAI Chat Completions 兼容，支持 tools） |
-| 鉴权 | 主 key `<REDACTED-API-KEY>`（自动路由）；分区 key：CN `sk-wb-cn-c9f5…` / INTL `sk-wb-intl-f556…`（强制对应区额度池，见 config.json `region_keys`）；附加密钥 `wb-sk-*` 可在 `/admin` 密钥管理页签发 |
+| 鉴权 | 主 key 见 `config.json` 的 `api_key`（自动路由）；分区 key 见 `region_keys` 的 `cn` / `global`（强制对应区额度池）；附加密钥 `wb-sk-*` 可在 `/admin` 密钥管理页签发 |
 | 控制台 | `http://127.0.0.1:8091/admin`（五页控制台：运行概览 / 账号池 / 密钥管理 / 模型白名单 / 请求日志；用量图表 + 日历回看，账号标 CN/INTL 区） |
 | 启停 | 桌面快捷方式 `WorkBuddy Proxy`（launch.vbs 一键直达，自动拉起服务）；或 `start-workbuddy.cmd` / `stop-workbuddy.cmd`（watchdog 守护） |
 | 登录 | `login-workbuddy.ps1`（国内默认；海外 `.\login-workbuddy.ps1 -Site intl`） |
