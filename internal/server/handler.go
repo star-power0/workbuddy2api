@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,9 @@ import (
 
 // ctxKeyRegion 请求上下文键：鉴权解析出的区域限定（"cn"/"global"/"" = 自动路由）。
 type ctxKeyRegion struct{}
+
+// ctxKeyEntry 请求上下文键：命中的附加密钥条目（主 key / 分区 key 时为 nil）。
+type ctxKeyEntry struct{}
 
 // RegionKeys 分区 key 集（Config 组装用导出形态）。
 type RegionKeys struct {
@@ -69,6 +73,10 @@ type Config struct {
 	// APIKeys 附加密钥列表（admin 页管理，存 config.json api_keys）：与主 key 并存，
 	// 任一启用项命中即放行，语义等同主 key（两区自动路由）。整体原子替换（引用不可变，并发读安全）。
 	APIKeys []APIKeyEntry
+	// KeyDefaultMaxConcurrent / KeyDefaultRatePerMin 附加密钥未单独设置时的默认限额
+	// （0 = 不限）。对应 config.key_defaults.max_concurrent / rate_per_min。
+	KeyDefaultMaxConcurrent int
+	KeyDefaultRatePerMin    int
 	// Admin 状态页依赖（可零值：对应能力降级）。
 	Admin AdminExtras
 }
@@ -95,6 +103,8 @@ func NewHandler(cfg Config) *Handler {
 		cfg.RegionKeys.Main = cfg.APIKey
 	}
 	h := &Handler{cfg: cfg, mux: http.NewServeMux()}
+	// 注入分 key 的默认限额（未单独设置时回落）。
+	limiter.Configure(cfg.KeyDefaultRatePerMin, cfg.KeyDefaultMaxConcurrent)
 	h.mux.HandleFunc("POST /v1/chat/completions", h.withAuth(h.chatCompletions))
 	h.mux.HandleFunc("GET /v1/models", h.withAuth(h.models))
 	h.mux.HandleFunc("GET /status", h.withAuth(h.status))
@@ -117,22 +127,50 @@ func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			}
 			key := strings.TrimPrefix(authz, "Bearer ")
 			region, matched := h.cfg.RegionKeys.resolveRegion(key)
+
+			// 附加密钥列表：命中即放行，但要过到期 / 启用 / 限额四道闸门。
+			var entry *APIKeyEntry
 			if !matched {
-				// 附加密钥列表：任一启用项命中即放行（语义等同主 key，无区域限定）。
-				for _, k := range h.cfg.APIKeys {
-					if k.Enabled && k.Key == key {
-						matched = true
-						break
+				entry = findAPIKey(h.cfg.APIKeys, key)
+				if entry != nil {
+					if !entry.Enabled {
+						writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "api key is disabled")
+						return
 					}
+					if entry.Expired(time.Now()) {
+						writeOpenAIError(w, http.StatusUnauthorized, "api_key_expired",
+							"api key expired at "+entry.ExpiresAt)
+						return
+					}
+					matched = true
+					// 附加密钥可锁定区域；未锁定则跟随模型自动路由。
+					region = entry.EffectiveRegion()
 				}
 			}
+
 			if !matched {
 				writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
 				return
 			}
+
+			// key 级准入：每分钟请求数 + 并发在途（主 key / 分区 key 不受限）。
+			if entry != nil {
+				ls, retry, ok := limiter.Acquire(entry.ID, entry.RatePerMin, entry.MaxConcurrent)
+				if !ok {
+					w.Header().Set("Retry-After", strconv.Itoa(retry))
+					writeOpenAIError(w, http.StatusTooManyRequests, "rate_limit_exceeded",
+						fmt.Sprintf("key rate/concurrency limit exceeded, retry after %ds", retry))
+					return
+				}
+				defer limiter.Release(ls)
+			}
+
 			// 区域限定随上下文传递（"" = 主 key 自动路由）。
 			if region != "" {
 				r = r.WithContext(context.WithValue(r.Context(), ctxKeyRegion{}, region))
+			}
+			if entry != nil {
+				r = r.WithContext(context.WithValue(r.Context(), ctxKeyEntry{}, entry))
 			}
 		}
 		next(w, r)
@@ -229,8 +267,27 @@ func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
-		"data":   filterModels(list, parseAllowlist(h.cfg.Allowlist)),
+		"data":   h.filterForAPIKey(r, filterModels(list, parseAllowlist(h.cfg.Allowlist))),
 	})
+}
+
+// filterForAPIKey 按分 key 的 Models 再收窄模型列表（子集语义）；未限制则原样返回。
+func (h *Handler) filterForAPIKey(r *http.Request, list []map[string]any) []map[string]any {
+	entry, _ := r.Context().Value(ctxKeyEntry{}).(*APIKeyEntry)
+	if entry == nil || len(entry.Models) == 0 {
+		return list
+	}
+	allow := make(map[string]bool, len(entry.Models))
+	for _, m := range entry.Models {
+		allow[m] = true
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, m := range list {
+		if id, ok := m["id"].(string); ok && allow[id] {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // wrapModels ModelInfo 列表 → OpenAI 格式（modelList 的去重包装器拆出来的公用部分）。
@@ -491,6 +548,12 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	st := newChatStat(time.Now(), body, peek.Stream)
 	defer st.done()
 
+	// 命中的附加密钥（主 key / 分区 key 时为 nil）：用于分 key 统计与模型子集校验。
+	if keyEntry, _ := r.Context().Value(ctxKeyEntry{}).(*APIKeyEntry); keyEntry != nil {
+		st.keyID = keyEntry.ID
+		st.keyName = keyEntry.Name
+	}
+
 	// key 区域限定（"" = 主 key 自动路由）。
 	keyRegion, _ := r.Context().Value(ctxKeyRegion{}).(string)
 
@@ -509,6 +572,24 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusForbidden, "model_not_allowed",
 			"model "+st.model+" not in allowlist")
 		return
+	}
+
+	// 分 key 的模型限制：在主 key 白名单之上再收窄（子集语义，不能突破主 key）。
+	// keyEntry.Models 为空 = 不额外限制，沿用主 key 白名单。
+	if keyEntry, _ := r.Context().Value(ctxKeyEntry{}).(*APIKeyEntry); keyEntry != nil && len(keyEntry.Models) > 0 {
+		allowed := false
+		for _, m := range keyEntry.Models {
+			if m == st.model {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			st.status = http.StatusForbidden
+			writeOpenAIError(w, http.StatusForbidden, "model_not_allowed",
+				"model "+st.model+" not allowed for this api key")
+			return
+		}
 	}
 
 	tried := map[string]bool{}
@@ -573,7 +654,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if acct == nil {
-			acct = h.pickForModel(modelRegion, tried)
+			acct = h.pickForModel(modelRegion, peek.Model, tried)
 		}
 		if acct == nil {
 			st.status = http.StatusServiceUnavailable
@@ -635,7 +716,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				writeUpstreamClientError(w, status, respBody)
 				return
 			}
-			h.applyErrorPolicy(acct.UID, kind)
+			h.applyErrorPolicy(acct.UID, kind, string(respBody), peek.Model)
 			fail(acct.UID)
 			continue
 		}
@@ -676,17 +757,30 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if lastErr != nil {
 		msg += ": " + lastErr.Error()
 	}
-	writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", msg)
-	st.status = http.StatusServiceUnavailable
+	// 账号池满载/不可用统一 429：客户端会按 Retry-After 退避重试；
+	// 503 会被当作服务故障直接失败（语义不如 429 准确）。
+	w.Header().Set("Retry-After", "3")
+	writeOpenAIError(w, http.StatusTooManyRequests, "no_healthy_account", msg)
+	st.status = http.StatusTooManyRequests
 }
 
 // pickForModel 按模型所属区选号：region 非空走 PickForRegion（区池隔离），
 // region 空（两区都有/未知/单区部署）走全池轮换（原语义）。
-func (h *Handler) pickForModel(region string, tried map[string]bool) *auth.Auth {
+// model 非空时同时按模型粒度过滤：跳过该账号下该模型仍在 6004 冷却期的记录。
+func (h *Handler) pickForModel(region, model string, tried map[string]bool) *auth.Auth {
 	if region != "" {
-		return h.cfg.Pool.PickForRegion(region, tried)
+		return h.cfg.Pool.PickForRegionModel(region, model, tried)
 	}
-	return h.cfg.Pool.PickExcluding(tried)
+	return h.cfg.Pool.PickExcludingModel(model, tried)
+}
+
+// nextDay4AMLocal 返回 now 之后最近的 04:00（本地时区），用于 6004 解析不到重置时刻时的兜底。
+func nextDay4AMLocal(now time.Time) time.Time {
+	today4 := time.Date(now.Year(), now.Month(), now.Day(), 4, 0, 0, 0, now.Location())
+	if now.Before(today4) {
+		return today4
+	}
+	return time.Date(now.Year(), now.Month(), now.Day()+1, 4, 0, 0, 0, now.Location())
 }
 
 // applyErrorPolicy 按错误分类对账号施加冷却/禁用/熔断策略（最终版状态机）。
@@ -695,6 +789,10 @@ func (h *Handler) pickForModel(region string, tried map[string]bool) *auth.Auth 
 //
 // 五条路径，各司其职：
 //   - ErrHardCredit → CooldownUntilTomorrow4AM：即时硬冷却到次日 04:00（等签到恢复）。
+//   - ErrDailyQuota → CoolModelUntil：只封该账号下的**这一个模型**到上游给的重置时刻。
+//     上游明确说 "alternatively, you can switch to the other models"，所以绝不能封整个账号，
+//     否则一个模型超额会连累同账号其他所有模型（实测同一 global 账号 deepseek 耗尽时
+//     glm-5.3 / kimi-k3 / step-5-preview 仍然 200）。
 //   - ErrSoftRate / ErrNotFound → Cooldown(CoolSoft)：即时软冷却（429/404）。
 //   - ErrSessionDead → Disable：session 死亡，永久禁用（需人工重登）。
 //   - ErrServer → NoteError：喂单一连续失败计数器 fails + 累计错误 errTotal，
@@ -703,12 +801,22 @@ func (h *Handler) pickForModel(region string, tried map[string]bool) *auth.Auth 
 //
 // 恢复出口：CoolSoft/CoolHard 各自到期自动恢复；熔断按其指数退避截止到期；
 // 成功（NoteSuccess）清 fails/熔断；签到解冻（ReenableIfCredits→reviveCoolingLocked）只清冷却，不动熔断。
-func (h *Handler) applyErrorPolicy(uid string, kind upstream.ErrKind) {
+func (h *Handler) applyErrorPolicy(uid string, kind upstream.ErrKind, body, model string) {
 	switch kind {
 	case upstream.ErrHardCredit:
 		// 402 + 余额关键词即积分耗尽：同步冷却到次日 04:00（签到任务 09/21 点恢复），
 		// 不需要异步核查（冗余）。立即换号。
 		h.cfg.Pool.CooldownUntilTomorrow4AM(uid, "余额不足")
+	case upstream.ErrDailyQuota:
+		// 6004 = 该模型当日额度耗尽（不是账号级，也不是限流）。
+		// 只封这一个模型到上游给的重置时刻；解析不到就退到次日 04:00。
+		reset := upstream.DailyQuotaReset(body)
+		if reset.IsZero() {
+			reset = nextDay4AMLocal(time.Now())
+		}
+		if model != "" {
+			h.cfg.Pool.CoolModelUntil(uid, model, reset)
+		}
 	case upstream.ErrSoftRate:
 		h.cfg.Pool.Cooldown(uid, pool.CoolSoft, h.cfg.SoftCooldown, "429 rate limit")
 	case upstream.ErrSessionDead:

@@ -114,7 +114,31 @@ select.btn option{background:#fff;color:var(--txt)}
 .apikeybar input:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(79,70,229,.12)}
 .kb-note{margin-left:auto;color:var(--dim2);font-size:12px}
 
+/* ───── 分调用 ───── */
+.ccards{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-bottom:16px}
+.ccard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  padding:15px 18px;box-shadow:var(--shadow)}
+.ccard .ck{font-size:12px;color:var(--dim);margin-bottom:7px}
+.ccard .cv{font-size:25px;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:-.4px;line-height:1.15}
+.ccard .cv small{font-size:12.5px;font-weight:600;color:var(--dim2);margin-left:5px}
+.cbar{height:6px;border-radius:4px;background:#eef1f6;overflow:hidden;min-width:70px}
+.cbar>i{display:block;height:100%;background:linear-gradient(90deg,#6366f1,#8b5cf6);border-radius:4px}
+@media(max-width:900px){.ccards{grid-template-columns:repeat(2,1fr)}}
+
 /* ───── 密钥管理 ───── */
+.kform{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 14px}
+.kform label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:#6b7280;font-weight:600}
+.kform .kinput{width:100%;font:inherit;font-size:13px;font-weight:400;color:#111827;
+  border:1px solid #e7eaf0;border-radius:8px;padding:7px 10px;background:#fff}
+.kform .kinput:focus{outline:none;border-color:#a5b4fc;box-shadow:0 0 0 3px rgba(99,102,241,.1)}
+.kform select.kinput{cursor:pointer}
+.khint{font-size:11px;color:#9ca3af;font-weight:400;line-height:1.45}
+.khint b{color:#4f46e5;font-weight:600}
+.kchips{display:flex;gap:5px;margin-top:5px;flex-wrap:wrap}
+.kchip{background:#f4f5fb;border:1px solid #e2e5f0;color:#4b5563;border-radius:6px;
+  padding:2px 8px;cursor:pointer;font-size:11px;font-family:inherit;transition:all .15s ease}
+.kchip:hover{background:#eef0ff;border-color:#c7cdf5;color:#4f46e5}
+.kchip.on{background:#4f46e5;border-color:#4f46e5;color:#fff}
 .mini{display:inline-flex;align-items:center;background:var(--card);border:1px solid var(--line2);color:#374151;
   border-radius:6px;padding:2px 9px;cursor:pointer;font-size:11px;font-weight:500;margin-left:5px;white-space:nowrap;
   transition:all .15s ease;font-family:inherit}
@@ -372,6 +396,9 @@ td.num{text-align:right}
     <a class="navitem" data-v="models" href="#/models">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.3-2.9 7.3-7 9-4.1-1.7-7-4.7-7-9V6z"/><path d="M9.3 12l2 2 3.6-3.8"/></svg>
       模型白名单</a>
+    <a class="navitem" data-v="console" href="#/console">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20V10"/><path d="M9 20V4"/><path d="M15 20v-7"/><path d="M21 20V8"/></svg>
+      分调用</a>
     <a class="navitem" data-v="logs" href="#/logs">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></svg>
       请求日志</a>
@@ -484,9 +511,11 @@ td.num{text-align:right}
         <div class="tablewrap" style="max-height:none">
           <table id="keyTable">
             <thead><tr>
-              <th>名称</th><th>密钥</th><th>创建时间</th><th>状态</th><th style="text-align:right">操作</th>
+              <th>名称</th><th>密钥</th><th>区域</th><th>模型</th>
+              <th style="text-align:center">并发</th><th style="text-align:center">RPM</th>
+              <th>到期</th><th>状态</th><th style="text-align:right">操作</th>
             </tr></thead>
-            <tbody id="keyBody"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+            <tbody id="keyBody"><tr><td colspan="9" class="empty">加载中…</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -508,6 +537,56 @@ td.num{text-align:right}
         </div>
         <div id="modelList"><span class="empty">加载中…</span></div>
         <div class="rghint" style="margin-top:13px">两区开关独立（同名模型各管各的额度，条目存为 model@cn / model@global）；不带区后缀的旧条目视为两区生效。勾选后 /v1/models 与对话请求都只放行所选（其余 403），即时生效；一个都不勾 = 放行全部模型</div>
+      </div>
+    </section>
+
+    <section class="view" id="view-console">
+      <div class="pagehead">
+        <h1>分调用</h1>
+        <span class="desc">各分 key 用量与实时并发 · 每 5 秒自动刷新</span>
+      </div>
+
+      <div class="ccards">
+        <div class="ccard"><div class="ck">当前并发</div><div class="cv" id="c-inflight">0</div></div>
+        <div class="ccard"><div class="ck">历史峰值</div><div class="cv" id="c-peak">0</div></div>
+        <div class="ccard"><div class="ck">今日请求</div><div class="cv" id="c-req">0</div></div>
+        <div class="ccard"><div class="ck">今日 Token</div><div class="cv" id="c-tok">0<small></small></div></div>
+      </div>
+
+      <div class="card">
+        <div class="tabletools">
+          <span class="note" id="ckeycount">加载中…</span>
+        </div>
+        <div class="tablewrap" style="max-height:none">
+          <table>
+            <thead><tr>
+              <th>名称</th><th>区域</th><th>状态</th>
+              <th style="text-align:right">并发</th>
+              <th style="text-align:right">今日请求</th>
+              <th style="text-align:right">今日输入</th>
+              <th style="text-align:right">今日输出</th>
+              <th style="text-align:right">今日积分</th>
+              <th style="text-align:right">累计请求</th>
+              <th style="min-width:90px">占比</th>
+            </tr></thead>
+            <tbody id="cKeyBody"><tr><td colspan="10" class="empty">加载中…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="tabletools">
+          <span class="note" id="cacctnote">账号池实时并发</span>
+        </div>
+        <div class="tablewrap" style="max-height:none">
+          <table>
+            <thead><tr>
+              <th>账号</th><th>区域</th><th>状态</th>
+              <th style="text-align:right">在途</th><th>模型冷却</th>
+            </tr></thead>
+            <tbody id="cAcctBody"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -569,7 +648,7 @@ td.num{text-align:right}
 const LS='zcode_admin_wb_key_v2';
 let key=localStorage.getItem(LS)||'';
 let expanded=false, allModels=[], allowlist=[], totalCredits=0, lastOverview=null;
-let apiKeys=[], keyReveal={}, creatingKey=false;
+let apiKeys=[], keyReveal={}, creatingKey=false, editingKeyId=null;
 function h(k){return {'Authorization':'Bearer '+k,'Content-Type':'application/json'}}
 async function api(path,opt){const r=await fetch(path,Object.assign({headers:h(key)},opt||{}));if(r.status===401){toast('Key 无效，先在密钥管理页填入 API Key');throw 0}return r.json()}
 function toast(m){const e=document.getElementById('msg');e.textContent=m;e.style.display='block';setTimeout(()=>e.style.display='none',2500)}
@@ -765,6 +844,7 @@ async function loadOverview(){
     document.getElementById('cnkey').textContent=(d.region_keys&&d.region_keys.cn)||'(未设置)';
     document.getElementById('intlkey').textContent=(d.region_keys&&d.region_keys.global)||'(未设置)';
     allModels=d.all_models||[]; allowlist=d.allowlist||[];
+    window.allModels=allModels; window.keyDefaults=d.key_defaults||{};
     apiKeys=d.api_keys||[]; renderKeys();
     totalCredits=(d.accounts||[]).reduce((s,a)=>s+((a.credits>0)?a.credits:0),0);
     renderModels();
@@ -945,25 +1025,43 @@ function toggleKeyEdit(){
 /* —— 附加密钥管理 —— */
 function maskKeyText(k){return k.length>16?k.slice(0,11)+'••••••'+k.slice(-4):k}
 function keyById(id){return id==='__main__'?key:(apiKeys.find(k=>k.id===id)||{}).key||''}
+function regionBadge(r){
+  if(r==='global')return '<span class="tag intl">GLOBAL</span>';
+  if(r==='cn')return '<span class="tag cn">CN</span>';
+  return '<span class="tag">ANY</span>';
+}
+function fmtLimit(v,def){
+  if(v===null||v===undefined)return `<span class="dim">${def}</span>`;
+  return v===0?'<span class="dim">不限</span>':String(v);
+}
 function renderKeys(){
-  if(creatingKey)return; // 新建表单打开期间不重绘，避免 5s 自动刷新冲掉输入行
+  if(creatingKey||editingKeyId)return; // 新建/编辑表单打开期间不重绘，避免 5s 自动刷新冲掉输入行
   const kc=document.getElementById('keycount');
   if(kc)kc.textContent=apiKeys.length?`共 ${apiKeys.length} 把附加密钥`:'暂无附加密钥（主 Key 与分区 Key 见上方，不参与增删）';
-  const row=(id,name,kkey,created,enabled,builtin)=>{
+  const defConc=(window.keyDefaults&&window.keyDefaults.max_concurrent)||0;
+  const defRate=(window.keyDefaults&&window.keyDefaults.rate_per_min)||0;
+  const row=(id,name,kkey,created,enabled,builtin,meta)=>{
+    meta=meta||{};
     const shown=keyReveal[id];
+    const expired=meta.expires_at&&new Date(meta.expires_at.replace(/-/g,'/'))<new Date();
     return `<tr>
       <td class="kname">${esc(name)}</td>
       <td><span class="ktext">${esc(shown?kkey:maskKeyText(kkey))}</span>
         <button class="mini" onclick="toggleKeyReveal('${id}')">${shown?'隐藏':'显示'}</button>
         <button class="mini" onclick="copyKeyById('${id}')">复制</button></td>
-      <td class="dim">${esc(created||'–')}</td>
+      <td>${builtin?'<span class="dim">自动</span>':regionBadge(meta.region)}</td>
+      <td>${builtin?'<span class="dim">全部</span>':(meta.models&&meta.models.length?`<span class="tag ok">${meta.models.length} 个</span>`:'<span class="dim">跟随主Key</span>')}</td>
+      <td class="num">${builtin?'<span class="dim">不限</span>':fmtLimit(meta.max_concurrent,defConc?'默认 '+defConc:'默认')}</td>
+      <td class="num">${builtin?'<span class="dim">不限</span>':fmtLimit(meta.rate_per_min,defRate?'默认 '+defRate:'默认')}</td>
+      <td class="dim">${builtin?'–':(meta.expires_at?(expired?'<span class="tag bad">已过期</span>':esc(meta.expires_at)):'<span class="dim">永久</span>')}</td>
       <td>${enabled?'<span class="tag ok">启用</span>':'<span class="tag bad">停用</span>'}</td>
       <td class="num">${builtin?'<span class="dim" style="font-family:inherit;font-size:11px">内置</span>'
-        :`<button class="mini" onclick="toggleExtraKey('${id}',${!enabled})">${enabled?'停用':'启用'}</button>
+        :`<button class="mini" onclick="editExtraKey('${id}')">编辑</button>
+          <button class="mini" onclick="toggleExtraKey('${id}',${!enabled})">${enabled?'停用':'启用'}</button>
           <button class="mini danger" onclick="deleteExtraKey('${id}')">删除</button>`}</td>
     </tr>`};
-  const rows=[row('__main__','主 Key',key,'',true,true)]
-    .concat(apiKeys.map(k=>row(k.id,k.name||'未命名',k.key,k.created_at,!!k.enabled,false)));
+  const rows=[row('__main__','主 Key',key,'',true,true,{})]
+    .concat(apiKeys.map(k=>row(k.id,k.name||'未命名',k.key,k.created_at,!!k.enabled,false,k)));
   document.getElementById('keyBody').innerHTML=rows.join('');
 }
 function toggleKeyReveal(id){keyReveal[id]=!keyReveal[id];renderKeys()}
@@ -973,28 +1071,223 @@ function createKeyFlow(){
   const tb=document.getElementById('keyBody');
   const form=document.createElement('tr');
   form.id='keyFormRow';
-  form.innerHTML=`<td colspan="5" style="padding:10px 12px">
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <input id="newKeyName" class="kinput" placeholder="密钥备注名（如：我的测试机）" style="flex:1;min-width:200px">
+  form.innerHTML=`<td colspan="9" style="padding:12px 14px;background:#fcfcfe">
+    ${keyFormHTML('new')}
+    <div style="display:flex;gap:8px;margin-top:10px">
       <button class="btn primary" onclick="submitCreateKey(this)">创建</button>
       <button class="btn" onclick="cancelCreateKey()">取消</button>
     </div></td>`;
   tb.prepend(form);
-  document.getElementById('newKeyName').focus();
+  bindExpChips('new');
+  document.getElementById('kf_name_new').focus();
+}
+function keyFormHTML(p,meta){
+  meta=meta||{};
+  const region=meta.region||'global';
+  const sel=r=>r===region?' selected':'';
+  const dc=(window.keyDefaults&&window.keyDefaults.max_concurrent)||0;
+  const dr=(window.keyDefaults&&window.keyDefaults.rate_per_min)||0;
+  const dv=meta.max_concurrent===null||meta.max_concurrent===undefined?'':meta.max_concurrent;
+  const rv=meta.rate_per_min===null||meta.rate_per_min===undefined?'':meta.rate_per_min;
+  // backend expects "2006-01-02 15:04"; datetime-local needs the T separator
+  const exp=(meta.expires_at||'').replace(' ','T');
+  return `<div class="kform">
+    <label>名称<input id="kf_name_${p}" class="kinput" placeholder="如：朋友的客户端" value="${esc(meta.name||'')}"></label>
+    <label>区域<select id="kf_region_${p}" class="kinput">
+      <option value="global"${sel('global')}>GLOBAL 海外</option>
+      <option value="cn"${sel('cn')}>CN 国内</option>
+      <option value=""${sel('')}>ANY 自动</option>
+    </select></label>
+    <label>并发上限<input id="kf_conc_${p}" class="kinput" type="number" min="0" placeholder="留空 = 默认 ${dc}"
+      value="${dv}"></label>
+    <label>每分钟次数<input id="kf_rate_${p}" class="kinput" type="number" min="0" placeholder="留空 = 默认 ${dr}"
+      value="${rv}"></label>
+    <label>到期时间<input id="kf_exp_${p}" class="kinput" type="datetime-local" value="${esc(exp)}">
+      <div class="kchips" data-for="${p}">
+        <button type="button" class="kchip${exp?'':' on'}" data-days="0">永久</button>
+        <button type="button" class="kchip" data-days="7">7 天</button>
+        <button type="button" class="kchip" data-days="30">30 天</button>
+        <button type="button" class="kchip" data-days="90">90 天</button>
+        <button type="button" class="kchip" data-days="365">1 年</button>
+      </div></label>
+    <label>备注<input id="kf_note_${p}" class="kinput" placeholder="可选" value="${esc(meta.note||'')}"></label>
+  </div>
+  <div class="khint" style="margin-top:8px">
+    留空并发 = <b>${dc}</b> 路同时在线；留空每分钟次数 = <b>${dr}</b> 次；到期留空 = <b>永久</b>。
+    填 <b>0</b> 表示不限。
+  </div>
+  <div style="margin-top:10px;font-size:12px;color:#6b7280">
+    模型限制：<span id="kf_models_sum_${p}">跟随主 Key 白名单</span>
+    <button class="mini" onclick="toggleModelPicker('${p}')">选择模型</button>
+  </div>
+  <div id="kf_models_box_${p}" style="display:none;margin-top:8px;max-height:170px;overflow:auto;
+       border:1px solid #e7eaf0;border-radius:8px;padding:10px;background:#fff"></div>`;
+}
+// wire the expiry preset chips: write a datetime-local value from now + N days (0 = clear = permanent)
+function bindExpChips(p){
+  const box=document.querySelector(`.kchips[data-for="${p}"]`);
+  const inp=document.getElementById('kf_exp_'+p);
+  if(!box||!inp)return;
+  const mark=v=>box.querySelectorAll('.kchip').forEach(b=>b.classList.toggle('on',(+b.dataset.days===v)));
+  inp.addEventListener('input',()=>mark(inp.value?1:-1));
+  box.addEventListener('click',e=>{
+    const b=e.target.closest('.kchip');if(!b)return;
+    const days=+b.dataset.days;
+    if(!days){inp.value='';mark(0);return}
+    const d=new Date(Date.now()+days*86400000);
+    d.setMinutes(d.getMinutes()-d.getTimezoneOffset());
+    inp.value=d.toISOString().slice(0,16);
+    mark(days);
+  });
+}
+function collectKeyForm(p){
+  const g=id=>document.getElementById(id);
+  const num=id=>{const v=(g(id).value||'').trim();return v===''?null:Math.max(0,parseInt(v,10)||0)};
+  return {
+    name:g('kf_name_'+p).value.trim(),
+    region:g('kf_region_'+p).value,
+    max_concurrent:num('kf_conc_'+p),
+    rate_per_min:num('kf_rate_'+p),
+    // datetime-local yields "2026-12-31T23:59"; the backend wants a space
+    expires_at:g('kf_exp_'+p).value.trim().replace('T',' '),
+    note:g('kf_note_'+p).value.trim(),
+    models:Array.from(document.querySelectorAll(`#kf_models_box_${p} input:checked`)).map(i=>i.value),
+    models_set:true
+  };
 }
 function cancelCreateKey(){creatingKey=false;renderKeys()}
 async function submitCreateKey(btn){
-  const name=document.getElementById('newKeyName').value.trim();
+  const body=collectKeyForm('new');
   btn.classList.add('loading');btn.disabled=true;
   try{
-    const d=await api('/admin/api/keys/create',{method:'POST',body:JSON.stringify({name})});
-    if(d.ok){creatingKey=false;keyReveal[d.key.id]=true;apiKeys=apiKeys.concat([d.key]);toast('密钥已创建，立即可用');renderKeys()}
+    const d=await api('/admin/api/keys/create',{method:'POST',body:JSON.stringify(body)});
+    if(d.ok){creatingKey=false;keyReveal[d.key.id]=true;toast('密钥已创建，立即可用');loadOverview()}
     else{toast(d.msg||'创建失败');btn.classList.remove('loading');btn.disabled=false}
   }catch(e){btn.classList.remove('loading');btn.disabled=false}
+}
+function editExtraKey(id){
+  const k=apiKeys.find(x=>x.id===id);if(!k)return;
+  editingKeyId=id;
+  const tb=document.getElementById('keyBody');
+  const form=document.createElement('tr');
+  form.id='keyEditRow';
+  form.innerHTML=`<td colspan="9" style="padding:12px 14px;background:#fcfcfe">
+    ${keyFormHTML('edit',k)}
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <button class="btn primary" onclick="submitEditKey(this)">保存</button>
+      <button class="btn" onclick="cancelEditKey()">取消</button>
+    </div></td>`;
+  tb.prepend(form);
+  bindExpChips('edit');
+  document.getElementById('kf_name_edit').focus();
+}
+function cancelEditKey(){editingKeyId=null;renderKeys()}
+async function submitEditKey(btn){
+  const body=collectKeyForm('edit');body.id=editingKeyId;
+  btn.classList.add('loading');btn.disabled=true;
+  try{
+    const d=await api('/admin/api/keys/update',{method:'POST',body:JSON.stringify(body)});
+    if(d.ok){editingKeyId=null;toast('已保存（即时生效）');loadOverview()}
+    else{toast(d.msg||'保存失败');btn.classList.remove('loading');btn.disabled=false}
+  }catch(e){btn.classList.remove('loading');btn.disabled=false}
+}
+function toggleModelPicker(p){
+  const box=document.getElementById('kf_models_box_'+p);
+  if(box.style.display!=='none'){box.style.display='none';return}
+  box.style.display='block';
+  if(box.dataset.filled)return;
+  box.dataset.filled='1';
+  const all=(window.allModels||[]);
+  const meta=(p==='edit'?(apiKeys.find(x=>x.id===editingKeyId)||{}):{});
+  const cur=new Set(meta.models||[]);
+  const cn=all.filter(m=>m.region==='cn'), gl=all.filter(m=>m.region==='global');
+  const grp=(title,list)=>list.length?`<div style="font-size:11.5px;color:#9ca3af;margin:6px 0 4px">${title}</div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${list.map(m=>
+      `<label style="display:flex;gap:6px;align-items:center;font-size:12.5px">
+        <input type="checkbox" value="${esc(m.id)}" ${cur.has(m.id)?'checked':''}>${esc(m.id)}</label>`).join('')}</div>`:'';
+  box.innerHTML=(grp('CN 国内区',cn)+grp('GLOBAL 国际区',gl))||'<span class="dim">未获取到模型列表</span>';
+  box.onchange=()=>{
+    const n=box.querySelectorAll('input:checked').length;
+    document.getElementById('kf_models_sum_'+p).textContent=n?`已选 ${n} 个模型`:'跟随主 Key 白名单';
+  };
 }
 async function toggleExtraKey(id,enabled){
   const d=await api('/admin/api/keys/update',{method:'POST',body:JSON.stringify({id,enabled})});
   if(d.ok){toast(enabled?'已启用（即时生效）':'已停用（该密钥立即 401）');loadOverview()}else toast(d.msg||'操作失败');
+}
+
+/* —— 分调用：各 key 用量 + 实时并发 —— */
+function fmtTok(n){
+  n=n||0;
+  if(n>=1e9)return (n/1e9).toFixed(2)+'B';
+  if(n>=1e6)return (n/1e6).toFixed(2)+'M';
+  if(n>=1e3)return (n/1e3).toFixed(1)+'K';
+  return String(n);
+}
+async function loadConsole(){
+  let s,c;
+  try{
+    [s,c]=await Promise.all([
+      fetch('/admin/api/keystats',{cache:'no-store'}).then(r=>r.json()),
+      fetch('/admin/api/concurrency',{cache:'no-store'}).then(r=>r.json())
+    ]);
+  }catch(e){return}
+  const keys=s.keys||[];
+  let tReq=0,tIn=0,tOut=0;
+  keys.forEach(k=>{tReq+=k.today_requests||0;tIn+=k.today_in_tok||0;tOut+=k.today_out_tok||0});
+
+  const $=id=>document.getElementById(id);
+  $('c-inflight').textContent=c.key_in_flight||0;
+  $('c-peak').textContent=c.key_peak||0;
+  $('c-req').textContent=(tReq||0).toLocaleString('en-US');
+  $('c-tok').innerHTML=fmtTok(tIn+tOut)+'<small>in '+fmtTok(tIn)+' / out '+fmtTok(tOut)+'</small>';
+
+  $('ckeycount').textContent=keys.length?`共 ${keys.length} 把分 key · ${s.date||''}`:'还没有创建分 key，去「密钥管理」新建';
+  const inflight=c.per_key_in_flight||{};
+  const kb=$('cKeyBody');
+  if(!keys.length){
+    kb.innerHTML='<tr><td colspan="10" class="empty">暂无分 key。去「密钥管理」新建，创建后这里会自动显示用量。</td></tr>';
+  }else{
+    const maxReq=Math.max(1,...keys.map(k=>k.today_requests||0));
+    kb.innerHTML=keys.map(k=>{
+      const rg=k.region||'any';
+      const rc=rg==='global'?'intl':rg==='cn'?'cn':'';
+      const rl=rg==='global'?'GLOBAL':rg==='cn'?'CN':'ANY';
+      const infl=inflight[k.id]||0;
+      const pct=Math.round(((k.today_requests||0)/maxReq)*100);
+      return `<tr>
+        <td class="kname">${esc(k.name)}</td>
+        <td><span class="tag ${rc}">${rl}</span></td>
+        <td>${k.enabled?'<span class="tag ok">启用</span>':'<span class="tag bad">停用</span>'}</td>
+        <td class="num">${infl}</td>
+        <td class="num">${(k.today_requests||0).toLocaleString('en-US')}</td>
+        <td class="num">${fmtTok(k.today_in_tok)}</td>
+        <td class="num">${fmtTok(k.today_out_tok)}</td>
+        <td class="num">${(k.today_credit||0).toFixed(2)}</td>
+        <td class="num">${(k.total_requests||0).toLocaleString('en-US')}</td>
+        <td><div class="cbar"><i style="width:${pct}%"></i></div></td>
+      </tr>`;
+    }).join('');
+  }
+
+  const accts=c.accounts||[];
+  $('cacctnote').textContent=`账号池 · 健康 ${c.healthy||0} · 满载 ${c.in_flight_full||0}`;
+  $('cAcctBody').innerHTML=accts.length?accts.map(a=>{
+    const rc=a.region==='global'?'intl':a.region==='cn'?'cn':'';
+    // 模型级冷却（6004）：账号健康，但个别模型额度耗尽，换模型即可继续。
+    const mc=a.model_cooling||{};
+    const mcItems=Object.keys(mc);
+    const mcHtml=mcItems.length
+      ? mcItems.map(m=>`<span class="tag cool" title="解封 ${esc(mc[m])}">${esc(m)}</span>`).join(' ')
+      : '<span class="dim">–</span>';
+    return `<tr>
+      <td class="kname">${esc(a.nickname||a.uid)}</td>
+      <td><span class="tag ${rc}">${(a.region||'').toUpperCase()}</span></td>
+      <td>${a.healthy?'<span class="tag ok">健康</span>':'<span class="tag bad">不可用</span>'}</td>
+      <td class="num">${a.in_flight||0}</td>
+      <td>${mcHtml}</td>
+    </tr>`;
+  }).join(''):'<tr><td colspan="5" class="empty">无账号</td></tr>';
 }
 async function deleteExtraKey(id){
   if(!confirm('确定删除该密钥？删除后使用它的请求将立即 401，且无法恢复。'))return;
@@ -1087,7 +1380,7 @@ async function loadAll(btn){
 }
 
 /* —— 侧边栏路由：#/视图名 切换页面，浏览器前进/后退可用 —— */
-const VIEWS=['overview','accounts','keys','models','logs'];
+const VIEWS=['overview','accounts','keys','models','console','logs'];
 function route(){
   let v=(location.hash||'').replace(/^#\/?/,'')||'overview';
   if(!VIEWS.includes(v))v='overview';
@@ -1095,13 +1388,14 @@ function route(){
   document.querySelectorAll('.navitem[data-v]').forEach(a=>a.classList.toggle('active',a.dataset.v===v));
   document.body.classList.remove('navopen');
   scrollTo(0,0);
+  if(v==='console')loadConsole();
 }
 window.addEventListener('hashchange',route);
 document.getElementById('menuBtn').addEventListener('click',()=>document.body.classList.toggle('navopen'));
 document.getElementById('backdrop').addEventListener('click',()=>document.body.classList.remove('navopen'));
 
 if(!key){const inp=document.getElementById('newkey');inp.style.display='inline-block';document.getElementById('keybtn').textContent='保存'}
-route();restoreCheckinCached();loadAll();setInterval(loadAll,5000);
+route();restoreCheckinCached();loadAll();setInterval(()=>{loadAll();if((location.hash||'').includes('console'))loadConsole()},5000);
 </script>
 </body>
 </html>

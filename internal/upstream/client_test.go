@@ -24,6 +24,9 @@ func TestClassify(t *testing.T) {
 		{200, `{"code":10001,"msg":"积分不足，请充值"}`, ErrHardCredit},
 		{400, `{"code":1,"msg":"额度用尽"}`, ErrHardCredit},
 		{429, ``, ErrSoftRate},
+		// 6004 daily-quota exhaustion must NOT be classified as a short soft rate limit.
+		{429, `{"code":6004,"msg":"your usage will reset at 2026-10-18 21:33:00"}`, ErrDailyQuota},
+		{200, `{"code":6004,"msg":"Your usage will reset at 2026-10-18 21:33:00"}`, ErrDailyQuota},
 		{401, `Offline user session not found`, ErrSessionDead},
 		{401, `{"code":12153,"msg":"Offline user session not found"}`, ErrSessionDead},
 		{401, `{"code":9999,"msg":"bad token"}`, ErrClient},
@@ -35,6 +38,23 @@ func TestClassify(t *testing.T) {
 		if got := Classify(c.status, c.body); got != c.want {
 			t.Errorf("Classify(%d,%q)=%v want %v", c.status, c.body, got, c.want)
 		}
+	}
+}
+
+// TestDailyQuotaReset verifies the reset timestamp is parsed as UTC+8.
+func TestDailyQuotaReset(t *testing.T) {
+	got := DailyQuotaReset(`{"code":6004,"msg":"your usage will reset at 2026-10-18 21:33:00"}`)
+	if got.IsZero() {
+		t.Fatal("expected parsed reset time, got zero")
+	}
+	if got.Year() != 2026 || got.Month() != 10 || got.Day() != 18 || got.Hour() != 21 || got.Minute() != 33 {
+		t.Fatalf("unexpected reset time: %v", got)
+	}
+	if _, off := got.Zone(); off != 8*3600 {
+		t.Fatalf("expected UTC+8 offset, got %d", off)
+	}
+	if !DailyQuotaReset("no timestamp here").IsZero() {
+		t.Fatal("expected zero for unparseable body")
 	}
 }
 

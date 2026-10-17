@@ -35,6 +35,14 @@ type Config struct {
 	// 与主 api_key / region_keys 并存，任一启用项命中即放行（等同主 key 的自动路由语义）。
 	APIKeys []server.APIKeyEntry `json:"api_keys"`
 
+	// KeyDefaults 附加密钥未单独设置限额时的默认值（0 = 不限）。
+	// 分 key 的并发/RPM 为空时回落到这里；账号池总并发仍由 pool.max_in_flight 决定。
+	KeyDefaults struct {
+		MaxConcurrent int `json:"max_concurrent"` // 每 key 默认并发上限
+		RatePerMin    int `json:"rate_per_min"`   // 每 key 默认每分钟请求数
+		Region        string `json:"region"`      // 每 key 默认区域："" | "cn" | "global"
+	} `json:"key_defaults"`
+
 	Cooldown struct {
 		// hard_credit / err_threshold / err_cooldown 三个历史键已退役：
 		// 硬冷却固定为次日 04:00（CooldownUntilTomorrow4AM），连续错误语义并入熔断器。
@@ -104,6 +112,9 @@ func Default() *Config {
 	c.Pool.BreakerCooldownMax = "6h"
 	c.Pool.IdleWeightPerHour = 0.5
 	c.Pool.IdleWeightMax = 5.0
+	c.KeyDefaults.MaxConcurrent = 6
+	c.KeyDefaults.RatePerMin = 60
+	c.KeyDefaults.Region = "global"
 	c.SessionSticky.Enabled = true
 	c.SessionSticky.TTL = "30m"
 	c.SessionSticky.GCInterval = "5m"
@@ -199,6 +210,24 @@ func (c *Config) normalize() error {
 		c.Region = "cn"
 	}
 	c.Region = strings.ToLower(c.Region)
+	// key_defaults.region 归一化：非法值回落 global（分 key 默认区）。
+	c.KeyDefaults.Region = strings.ToLower(strings.TrimSpace(c.KeyDefaults.Region))
+	if c.KeyDefaults.Region != "" && c.KeyDefaults.Region != "cn" && c.KeyDefaults.Region != "global" && c.KeyDefaults.Region != "any" {
+		c.KeyDefaults.Region = "global"
+	}
+	// 旧 config.json 没有 key_defaults 段时，用默认值补齐（避免 0 值导致"默认不限"）。
+	if c.KeyDefaults.MaxConcurrent < 0 {
+		c.KeyDefaults.MaxConcurrent = 0
+	}
+	if c.KeyDefaults.RatePerMin < 0 {
+		c.KeyDefaults.RatePerMin = 0
+	}
+	// 为分 key 补齐默认区域（写入侧生效；读取侧 EffectiveRegion 已做兜底）。
+	for i := range c.APIKeys {
+		if strings.TrimSpace(c.APIKeys[i].Region) == "" && c.KeyDefaults.Region != "any" {
+			c.APIKeys[i].Region = c.KeyDefaults.Region
+		}
+	}
 	if c.Region != "cn" && c.Region != "global" && c.Region != "all" {
 		return fmt.Errorf("region must be cn, global or all, got %q", c.Region)
 	}

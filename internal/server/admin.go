@@ -53,6 +53,98 @@ func (h *Handler) registerAdmin(ext AdminExtras) {
 	h.mux.HandleFunc("POST /admin/api/keys/create", h.withAuth(h.adminCreateKey))
 	h.mux.HandleFunc("POST /admin/api/keys/update", h.withAuth(h.adminUpdateKey))
 	h.mux.HandleFunc("POST /admin/api/keys/delete", h.withAuth(h.adminDeleteKey))
+	h.mux.HandleFunc("GET /admin/api/concurrency", h.adminConcurrency)
+	h.mux.HandleFunc("GET /admin/api/keystats", h.adminKeyStats)
+}
+
+// adminConcurrency 实时并发观测：全局在途总数、峰值、逐 key 在途与窗口用量。
+func (h *Handler) adminConcurrency(w http.ResponseWriter, r *http.Request) {
+	total, peak, perKey, perKeyRate := limiter.Snapshot()
+	// 账号池维度：总在途 / 单账号在途 / 可用名额
+	type acctView struct {
+		UID      string `json:"uid"`
+		Nickname string `json:"nickname"`
+		Region   string `json:"region"`
+		InFlight int    `json:"in_flight"`
+		Healthy  bool   `json:"healthy"`
+		// ModelCooling 该账号下模型级冷却（6004）：账号仍健康，只有这些模型暂不可用。
+		ModelCooling map[string]string `json:"model_cooling,omitempty"`
+	}
+	accounts := h.cfg.Pool.List()
+	views := make([]acctView, 0, len(accounts))
+	for _, a := range accounts {
+		// 取该账号仍在冷却中的模型及其解封时刻（本地时间 HH:MM）。
+		var mc map[string]string
+		if m := h.cfg.Pool.ModelCooldowns(a.UID); len(m) > 0 {
+			mc = make(map[string]string, len(m))
+			for model, until := range m {
+				mc[model] = until.Format("01-02 15:04")
+			}
+		}
+		views = append(views, acctView{
+			UID: a.UID, Nickname: a.Nickname, Region: a.Region,
+			InFlight: a.InFlight, Healthy: !a.Cooling && !a.Disabled,
+			ModelCooling: mc,
+		})
+	}
+	_, healthy, _, _, inFlightFull := h.cfg.Pool.CountsDetailed()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"key_in_flight":    total,
+		"key_peak":         peak,
+		"per_key_in_flight": perKey,
+		"per_key_rate":     perKeyRate,
+		"accounts":         views,
+		"healthy":          healthy,
+		"in_flight_full":   inFlightFull,
+		"server_time":      time.Now().Format("15:04:05"),
+	})
+}
+
+// adminKeyStats 分 key 用量统计：今日 + 累计。
+func (h *Handler) adminKeyStats(w http.ResponseWriter, r *http.Request) {
+	stats.mu.Lock()
+	stats.load()
+	day := time.Now().Format("2006-01-02")
+	type keyStatView struct {
+		ID       string  `json:"id"`
+		Name     string  `json:"name"`
+		Enabled  bool    `json:"enabled"`
+		Region   string  `json:"region"`
+		TodayReq int64   `json:"today_requests"`
+		TodayIn  int64   `json:"today_in_tok"`
+		TodayOut int64   `json:"today_out_tok"`
+		TodayErr int64   `json:"today_errors"`
+		TodayCr  float64 `json:"today_credit"`
+		TotalReq int64   `json:"total_requests"`
+		TotalIn  int64   `json:"total_in_tok"`
+		TotalOut int64   `json:"total_out_tok"`
+		TotalErr int64   `json:"total_errors"`
+		TotalCr  float64 `json:"total_credit"`
+	}
+	out := make([]keyStatView, 0, len(h.cfg.APIKeys))
+	for _, k := range h.cfg.APIKeys {
+		v := keyStatView{ID: k.ID, Name: k.Name, Enabled: k.Enabled, Region: k.EffectiveRegion()}
+		if v.Region == "" {
+			v.Region = "any"
+		}
+		if kt := stats.Keys[k.ID]; kt != nil {
+			v.TotalReq = kt.Total.Requests
+			v.TotalIn = kt.Total.InTok
+			v.TotalOut = kt.Total.OutTok
+			v.TotalErr = kt.Total.Errors
+			v.TotalCr = kt.Total.Credit
+			if kd := kt.Days[day]; kd != nil {
+				v.TodayReq = kd.Requests
+				v.TodayIn = kd.InTok
+				v.TodayOut = kd.OutTok
+				v.TodayErr = kd.Errors
+				v.TodayCr = kd.Credit
+			}
+		}
+		out = append(out, v)
+	}
+	stats.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"keys": out, "date": day})
 }
 
 func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request) {
@@ -88,6 +180,10 @@ func (h *Handler) adminOverview(w http.ResponseWriter, r *http.Request) {
 		"uptime_seconds": int64(uptime.Seconds()),
 		"redis_mode":     h.cfg.RedisMode,
 		"has_scheduler":  adminExt.Scheduler != nil,
+		"key_defaults": map[string]any{
+			"max_concurrent": h.cfg.KeyDefaultMaxConcurrent,
+			"rate_per_min":   h.cfg.KeyDefaultRatePerMin,
+		},
 	}
 	if adminExt.Scheduler != nil {
 		rep, next := adminExt.Scheduler.CheckinSnapshot()
@@ -237,13 +333,20 @@ func (h *Handler) adminSetModels(w http.ResponseWriter, r *http.Request) {
 }
 
 // adminCreateKey 新建附加 API key：随机生成，写 config.json + 内存即时生效。
+// 支持名称、区域、模型子集、并发、RPM、到期时间、备注。
 func (h *Handler) adminCreateKey(w http.ResponseWriter, r *http.Request) {
 	if adminExt.ConfigPath == "" {
 		writeJSON(w, http.StatusNotImplemented, map[string]any{"ok": false, "msg": "config path unavailable"})
 		return
 	}
 	var req struct {
-		Name string `json:"name"`
+		Name          string   `json:"name"`
+		Region        string   `json:"region"`
+		Models        []string `json:"models"`
+		MaxConcurrent *int     `json:"max_concurrent"`
+		RatePerMin    *int     `json:"rate_per_min"`
+		ExpiresAt     string   `json:"expires_at"`
+		Note          string   `json:"note"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "msg": "body required"})
@@ -258,6 +361,18 @@ func (h *Handler) adminCreateKey(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "msg": err.Error()})
 		return
 	}
+	entry.Region = normalizeRegion(req.Region)
+	entry.Models = cleanModels(req.Models)
+	entry.MaxConcurrent = req.MaxConcurrent
+	entry.RatePerMin = req.RatePerMin
+	entry.Note = strings.TrimSpace(req.Note)
+	if v, msg := validateExpiresAt(req.ExpiresAt); msg != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "msg": msg})
+		return
+	} else {
+		entry.ExpiresAt = v
+	}
+
 	list := make([]APIKeyEntry, 0, len(h.cfg.APIKeys)+1)
 	list = append(list, h.cfg.APIKeys...)
 	list = append(list, entry)
@@ -269,15 +384,66 @@ func (h *Handler) adminCreateKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key": entry})
 }
 
-// adminUpdateKey 启用/禁用附加 API key（id 定位；主 key 与分区 key 不在列表内，不受影响）。
+// normalizeRegion 归一化区域：cn / global / ""（any）。
+func normalizeRegion(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "cn" || s == "global" {
+		return s
+	}
+	return ""
+}
+
+// cleanModels 去空格、去空项、去重。
+func cleanModels(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, m := range in {
+		m = strings.TrimSpace(m)
+		if m == "" || seen[m] {
+			continue
+		}
+		seen[m] = true
+		out = append(out, m)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// validateExpiresAt 校验到期时间格式；返回归一化值与错误说明（msg 非空即失败）。
+func validateExpiresAt(s string) (string, string) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", ""
+	}
+	if _, err := time.ParseInLocation(TimeLayout, s, time.Local); err != nil {
+		return "", "expires_at must be in format 2006-01-02 15:04"
+	}
+	return s, ""
+}
+
+// adminUpdateKey 更新附加 API key：可改名称、启用状态、区域、模型、并发、RPM、到期、备注。
+// 主 key 与分区 key 不在列表内，不受影响。
 func (h *Handler) adminUpdateKey(w http.ResponseWriter, r *http.Request) {
 	if adminExt.ConfigPath == "" {
 		writeJSON(w, http.StatusNotImplemented, map[string]any{"ok": false, "msg": "config path unavailable"})
 		return
 	}
 	var req struct {
-		ID      string `json:"id"`
-		Enabled bool   `json:"enabled"`
+		ID            string   `json:"id"`
+		Name          *string  `json:"name"`
+		Enabled       *bool    `json:"enabled"`
+		Region        *string  `json:"region"`
+		Models        []string `json:"models"`
+		ModelsSet     bool     `json:"models_set"`
+		MaxConcurrent *int     `json:"max_concurrent"`
+		RatePerMin    *int     `json:"rate_per_min"`
+		ExpiresAt     *string  `json:"expires_at"`
+		Note          *string  `json:"note"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "msg": "id required"})
@@ -285,17 +451,48 @@ func (h *Handler) adminUpdateKey(w http.ResponseWriter, r *http.Request) {
 	}
 	list := make([]APIKeyEntry, len(h.cfg.APIKeys))
 	copy(list, h.cfg.APIKeys)
-	found := false
+	idx := -1
 	for i := range list {
 		if list[i].ID == req.ID {
-			list[i].Enabled = req.Enabled
-			found = true
+			idx = i
 			break
 		}
 	}
-	if !found {
+	if idx < 0 {
 		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "msg": "key id not found"})
 		return
+	}
+	e := &list[idx]
+	if req.Name != nil {
+		if n := strings.TrimSpace(*req.Name); n != "" {
+			e.Name = n
+		}
+	}
+	if req.Enabled != nil {
+		e.Enabled = *req.Enabled
+	}
+	if req.Region != nil {
+		e.Region = normalizeRegion(*req.Region)
+	}
+	if req.ModelsSet {
+		e.Models = cleanModels(req.Models)
+	}
+	if req.MaxConcurrent != nil {
+		e.MaxConcurrent = req.MaxConcurrent
+	}
+	if req.RatePerMin != nil {
+		e.RatePerMin = req.RatePerMin
+	}
+	if req.ExpiresAt != nil {
+		v, msg := validateExpiresAt(*req.ExpiresAt)
+		if msg != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "msg": msg})
+			return
+		}
+		e.ExpiresAt = v
+	}
+	if req.Note != nil {
+		e.Note = strings.TrimSpace(*req.Note)
 	}
 	if err := writeConfigField(adminExt.ConfigPath, "api_keys", list); err != "" {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "msg": err})

@@ -97,6 +97,8 @@ func main() {
 		APIKey:       cfg.APIKey,
 		RegionKeys:   server.RegionKeys{Main: cfg.APIKey, CN: cfg.RegionKeys.CN, Global: cfg.RegionKeys.Global},
 		APIKeys:      cfg.APIKeys,
+		KeyDefaultMaxConcurrent: cfg.KeyDefaults.MaxConcurrent,
+		KeyDefaultRatePerMin:    cfg.KeyDefaults.RatePerMin,
 		Session:      sessRouter,
 		StickyCount:  sessCount,
 		RedisMode:    redisMode,

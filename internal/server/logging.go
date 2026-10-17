@@ -25,6 +25,8 @@ type chatStat struct {
 	model  string
 	mode   string // "stream" | "sync"
 	uid    string // 完整 uid，展示时只取前 8 位
+	keyID  string // 命中的附加密钥 id（主 key / 分区 key 为空）
+	keyName string // 附加密钥名称（请求日志展示用）
 	ttfb   time.Duration
 	toks   int // <0 表示 usage 缺失 → 显示 "-"
 	inToks int // 输入 tokens，<0 表示 usage 缺失
@@ -59,14 +61,15 @@ func (s *chatStat) done() {
 		Mode:    s.mode,
 		Status:  s.status,
 		UID:     uidPrefix(s.uid),
+		KeyName: s.keyName,
 		TTFBMs:  ttfbOrMinusOne(s.ttfb),
 		InToks:  s.inToks,
 		OutToks: s.toks,
 		Credit:  s.credit,
 		TotalMs: total.Milliseconds(),
 	})
-	// 用量统计（天×模型聚合，供 /admin 概览图表）：同 reqlog 出口，chatLogEnabled 内部自判。
-	stats.record(s.model, s.status, s.inToks, s.toks, s.credit, ttfbOrMinusOne(s.ttfb))
+	// 用量统计（天×模型聚合 + 分 key 维度）：同 reqlog 出口，chatLogEnabled 内部自判。
+	stats.recordForKey(s.keyID, s.model, s.status, s.inToks, s.toks, s.credit, ttfbOrMinusOne(s.ttfb))
 }
 
 // chatStatsReader 在流式透传时抓取 SSE 末帧的 usage.completion_tokens 精确值，

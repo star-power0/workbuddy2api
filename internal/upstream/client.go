@@ -27,6 +27,7 @@ const (
 	ErrNotFound                   // 404 上游偶发 → 短冷却，不累计错误计数（防雪崩）
 	ErrServer                     // 5xx 上游故障
 	ErrClient                     // 其他 4xx / 业务错误
+	ErrDailyQuota                 // 6004 当日额度耗尽 → 冷却到上游给出的重置时刻
 )
 
 func (k ErrKind) String() string {
@@ -43,6 +44,8 @@ func (k ErrKind) String() string {
 		return "server"
 	case ErrClient:
 		return "client"
+	case ErrDailyQuota:
+		return "daily_quota"
 	default:
 		return "none"
 	}
@@ -69,6 +72,42 @@ var hardMarkers = []string{
 
 var sessionDeadMarkers = []string{"Offline user session not found", "12153"}
 
+// dailyQuotaMarkers 当日额度耗尽（code 6004）：不是限流，要冷却到上游给出的重置时刻。
+var dailyQuotaMarkers = []string{
+	"your usage will reset at", "usage will reset at",
+	"当日额度", "今日额度已用完",
+}
+
+// DailyQuotaReset 从 6004 响应体中解析上游给出的重置时间。
+// 上游文案形如 "... your usage will reset at 2026-10-18 21:33:00 ..."，时区为 UTC+8。
+// 解析失败返回零值，由调用方回退到次日 04:00。
+func DailyQuotaReset(body string) time.Time {
+	lower := strings.ToLower(body)
+	idx := strings.Index(lower, "reset at")
+	if idx < 0 {
+		return time.Time{}
+	}
+	rest := strings.TrimSpace(body[idx+len("reset at"):])
+	rest = strings.TrimLeft(rest, " :：")
+	layouts := []string{
+		"2006-01-02 15:04:05",
+		"2006-01-02 15:04",
+		"2006/01/02 15:04:05",
+		"2006-01-02T15:04:05",
+	}
+	// 截取到第一个明显的非时间字符，避免尾部标点干扰
+	if len(rest) > 19 {
+		rest = rest[:19]
+	}
+	loc := time.FixedZone("UTC+8", 8*3600)
+	for _, l := range layouts {
+		if t, err := time.ParseInLocation(l, strings.TrimSpace(rest), loc); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
 // Classify 按 HTTP 状态码 + body 判定错误类别。
 func Classify(status int, body string) ErrKind {
 	if status == http.StatusPaymentRequired {
@@ -83,6 +122,12 @@ func Classify(status int, body string) ErrKind {
 	for _, m := range sessionDeadMarkers {
 		if strings.Contains(body, m) {
 			return ErrSessionDead
+		}
+	}
+	// 当日额度耗尽（6004）优先于 429：它需要冷却到上游给的重置时刻，而不是固定短冷却。
+	for _, m := range dailyQuotaMarkers {
+		if strings.Contains(lower, strings.ToLower(m)) || strings.Contains(body, m) {
+			return ErrDailyQuota
 		}
 	}
 	if status == http.StatusTooManyRequests {

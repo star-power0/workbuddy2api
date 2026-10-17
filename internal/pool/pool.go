@@ -64,6 +64,10 @@ type Status struct {
 	InFlight     int       `json:"in_flight"`
 	BreakerFails int       `json:"breaker_fails"`
 	BreakerUntil time.Time `json:"breaker_until,omitempty"`
+
+	// ModelCooling 该账号下仍在模型级冷却中的模型 → 解封时刻。
+	// 上游 6004 是单模型额度耗尽，账号本身仍健康，只有这些模型不可用。
+	ModelCooling map[string]time.Time `json:"model_cooling,omitempty"`
 }
 
 type entry struct {
@@ -88,6 +92,20 @@ type entry struct {
 
 	// inFlight 单账号在途请求数（运行态，不持久化）。用 atomic 避免 Pick 热路径拿写锁。
 	inFlight atomic.Int64
+
+	// modelUntil 按模型粒度的冷却（模型名 → 解封时刻）。
+	// 上游 6004 是单模型当日额度耗尽，只封该模型，同账号其他模型照常可用。
+	// 与 until 正交：until 封的是整个账号，modelUntil 只封单个模型。
+	modelUntil map[string]time.Time
+}
+
+// modelBlocked 报告账号的某模型是否仍在模型级冷却中。
+func (e *entry) modelBlocked(model string, now time.Time) bool {
+	if model == "" {
+		return false
+	}
+	t, ok := e.modelUntil[model]
+	return ok && now.Before(t)
 }
 
 // healthy 报告账号当前是否可选（未禁用、未处于任一冷却/熔断期）。
@@ -145,6 +163,9 @@ type stateAccount struct {
 	ErrCount    int       `json:"err_count,omitempty"` // 兼容旧文件的迁移源，仅读取
 	LastSuccess time.Time `json:"last_success,omitempty"`
 	LastErr     time.Time `json:"last_err,omitempty"`
+
+	// ModelUntil 模型级冷却（模型名 → 解封时刻），用于跨重启保留 6004 的封禁。
+	ModelUntil map[string]time.Time `json:"model_until,omitempty"`
 }
 
 // stateFile 持久化格式。
@@ -500,7 +521,18 @@ func (p *Pool) CountsByRegion(region string) (total, healthy int) {
 
 // pick 在全部 healthy 候选集中按三因子权重加权随机选出账号（不限 region）。
 func (p *Pool) pick(tried map[string]bool) *auth.Auth {
-	return p.pickIn("", tried)
+	return p.pickInModel("", tried, "")
+}
+
+// PickExcludingModel 按模型选号：跳过该账号下该模型仍处于模型级冷却的记录。
+// model 为空等于不限模型（不检查模型级冷却）。
+func (p *Pool) PickExcludingModel(model string, tried map[string]bool) *auth.Auth {
+	return p.pickInModel("", tried, model)
+}
+
+// PickForRegionModel 按区 + 模型选号，语义同上。
+func (p *Pool) PickForRegionModel(region, model string, tried map[string]bool) *auth.Auth {
+	return p.pickInModel(region, tried, model)
 }
 
 // pickIn 在 healthy 候选集中按三因子权重加权随机选出账号，并记录 lastUsed（防并发撞号）。
@@ -511,6 +543,12 @@ func (p *Pool) pick(tried map[string]bool) *auth.Auth {
 // 此时退回最近最少使用 LRU 账号），迫使高并发请求发散，而不是全部撞同一高分账号。
 // minPickGap=0（测试用）时过滤恒通过，退化为纯加权随机。
 func (p *Pool) pickIn(region string, tried map[string]bool) *auth.Auth {
+	return p.pickInModel(region, tried, "")
+}
+
+// pickInModel 是 pickIn 的完整实现，额外按模型粒度过滤：
+// model 非空时跳过 modelUntil 中该模型仍在冷却期的账号（其余模型不受影响）。
+func (p *Pool) pickInModel(region string, tried map[string]bool, model string) *auth.Auth {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
@@ -526,6 +564,9 @@ func (p *Pool) pickIn(region string, tried map[string]bool) *auth.Auth {
 		if !e.healthy(now) {
 			continue
 		}
+		if e.modelBlocked(model, now) {
+			continue // 该账号该模型额度耗尽，换账号而不是封整个账号
+		}
 		if p.inFlightFull(e) {
 			continue // 在途占满：跳过（max=0 不限时不触发）
 		}
@@ -534,7 +575,7 @@ func (p *Pool) pickIn(region string, tried map[string]bool) *auth.Auth {
 	if len(cands) == 0 {
 		// 全冷却兜底：无 healthy 候选时，从冷却账号里选 until 最早到期的一个
 		// （熔断/冷却共用 expiry 口径，取较早截止者）。禁用的账号永不参与兜底。
-		return p.pickEarliestExpiryLocked(region, tried, now)
+		return p.pickEarliestExpiryModelLocked(region, tried, now, model)
 	}
 	// top5 短名单按三因子权重降序截断（而非 credits 单纯降序）：否则闲置补偿 + 成功率
 	// 根本进不了短名单决策，低 credits 但高成功率/久置的账号会永远排不进 top5。
@@ -612,6 +653,10 @@ func (p *Pool) pickIn(region string, tried map[string]bool) *auth.Auth {
 // region 非空时只在所属账号中兜底。被 tried 排除、在途占满的账号同样跳过（维持请求级轮换 + 租约语义）。
 // 无任何可用返回 nil。
 func (p *Pool) pickEarliestExpiryLocked(region string, tried map[string]bool, now time.Time) *auth.Auth {
+	return p.pickEarliestExpiryModelLocked(region, tried, now, "")
+}
+
+func (p *Pool) pickEarliestExpiryModelLocked(region string, tried map[string]bool, now time.Time, model string) *auth.Auth {
 	var best *entry
 	for uid, e := range p.byUID {
 		if region != "" && e.a.Region() != region {
@@ -625,6 +670,9 @@ func (p *Pool) pickEarliestExpiryLocked(region string, tried map[string]bool, no
 		}
 		if e.coolKind == CoolHard && !e.until.IsZero() && now.Before(e.until) {
 			continue // 余额耗尽号（处于有效 hard 冷却期）不参与兜底：等签到恢复，调了必 402
+		}
+		if e.modelBlocked(model, now) {
+			continue // 该账号该模型额度尽，兜底也不能选它
 		}
 		if p.inFlightFull(e) {
 			continue
@@ -783,6 +831,55 @@ func (p *Pool) recordBreakerFailureLocked(e *entry) {
 	e.fails = 0
 	e.retryCount++
 	e.breakerUntil = time.Now().Add(d)
+}
+
+// CoolModelUntil 冷却账号下的单个模型到指定时刻，不影响该账号的其他模型。
+// 用于上游 6004（单模型当日额度耗尽）：同账号换别的模型可以继续用。
+func (p *Pool) CoolModelUntil(uid, model string, until time.Time) {
+	if model == "" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.byUID[uid]
+	if !ok {
+		return
+	}
+	if e.modelUntil == nil {
+		e.modelUntil = make(map[string]time.Time)
+	}
+	e.modelUntil[model] = until
+	p.dirty.Store(true)
+}
+
+// ModelCooldowns 返回账号下仍在冷却中的模型及其解封时刻（供 admin 展示）。
+func (p *Pool) ModelCooldowns(uid string) map[string]time.Time {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	e, ok := p.byUID[uid]
+	if !ok {
+		return nil
+	}
+	now := time.Now()
+	out := make(map[string]time.Time)
+	for m, t := range e.modelUntil {
+		if now.Before(t) {
+			out[m] = t
+		}
+	}
+	return out
+}
+
+// CooldownUntilTimestamp 冷却账号到指定时刻（用于上游明确给出重置时间的场景）。
+// 若该时刻已过期或为零值，退回 fallback 时长。
+func (p *Pool) CooldownUntilTimestamp(uid string, until time.Time, kind CoolKind, fallback time.Duration, reason string) {
+	d := fallback
+	if !until.IsZero() {
+		if dd := time.Until(until); dd > 0 {
+			d = dd
+		}
+	}
+	p.Cooldown(uid, kind, d, reason)
 }
 
 // CooldownUntilTomorrow4AM 冷却到次日 04:00（本地时区）。
@@ -1015,6 +1112,15 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		}
 		st.CoolKind = e.coolKind.String()
 	}
+	// 模型级冷却（6004）：账号仍健康，只有这些模型暂不可用。
+	for m, t := range e.modelUntil {
+		if now.Before(t) {
+			if st.ModelCooling == nil {
+				st.ModelCooling = make(map[string]time.Time)
+			}
+			st.ModelCooling[m] = t
+		}
+	}
 	return st
 }
 
@@ -1044,6 +1150,17 @@ func (p *Pool) applyAccountsLocked(accounts map[string]stateAccount) {
 		if int64(s.ErrCount) > errTotal {
 			errTotal = int64(s.ErrCount)
 		}
+		// 只保留未到期的模型级封禁，避免历史条目无限累积。
+		var mu map[string]time.Time
+		now := time.Now()
+		for m, t := range s.ModelUntil {
+			if now.Before(t) {
+				if mu == nil {
+					mu = make(map[string]time.Time)
+				}
+				mu[m] = t
+			}
+		}
 		p.byUID[uid] = &entry{
 			a:            &auth.Auth{UID: uid}, // placeholder，Add 时会换成完整凭证
 			credits:      s.Credits,
@@ -1055,6 +1172,7 @@ func (p *Pool) applyAccountsLocked(accounts map[string]stateAccount) {
 			errTotal:     errTotal,
 			lastErr:      s.LastErr,
 			lastSuccess:  s.LastSuccess,
+			modelUntil:   mu,
 		}
 	}
 }
@@ -1130,6 +1248,7 @@ func (p *Pool) stateOverviewLocked() stateFile {
 			ErrTotal:     e.errTotal,
 			LastSuccess:  e.lastSuccess,
 			LastErr:      e.lastErr,
+			ModelUntil:   e.modelUntil,
 		}
 	}
 	return sf

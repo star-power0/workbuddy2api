@@ -1,5 +1,97 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-10-18 · v19.2：**修正 v19.1 的错误** —— 6004 是单模型额度，不是账号级
+
+### v19.1 错在哪（重要，别再犯）
+v19.1 把 6004 当作"账号级当日额度耗尽"，冷却**整个账号**到上游给的重置时刻。实测证明这是错的：
+
+上游 6004 原文已经写明是单模型粒度：
+
+> `usage exceeds frequency limit, but don't worry, your usage will reset at 2026-10-18 21:33:33 UTC+8,`
+> **`alternatively, you can switch to the other models to continue using it.`**
+
+实测证据（同一个 global 账号 `star-power0`，同一时刻）：
+
+| 模型 | 结果 |
+|---|---|
+| `deepseek-v4.1-flash` | 429 · code 6004 额度耗尽 |
+| `glm-5.3` | 200 正常 |
+| `kimi-k3` | 200 正常 |
+| `step-5-preview` | 200 正常 |
+
+v19.1 的后果：一个模型超额 → 整个 global 账号被封 20.8 小时 → 同账号其他三个模型全部连坐不可用。
+
+### 修复：冷却粒度从「账号」改为「账号 + 模型」
+- `pool.entry` 新增 `modelUntil map[string]time.Time`（模型级封禁），与账号级 `until` **正交**；
+  新增 `entry.modelBlocked(model, now)`。
+- 新增 `pool.CoolModelUntil(uid, model, until)`：只封该账号下的单个模型。
+- 新增 `pool.ModelCooldowns(uid) map[string]time.Time`：供 admin 展示仍在冷却的模型。
+- 选号新增按模型过滤的入口，原接口保持兼容（`model` 为空 = 不检查模型级冷却）：
+  - `PickExcludingModel(model, tried)`
+  - `PickForRegionModel(region, model, tried)`
+  - 内部统一走 `pickInModel`；全冷却兜底改走 `pickEarliestExpiryModelLocked`，兜底也不会选到被封模型。
+- `handler.applyErrorPolicy` 增加 `model` 参数；`ErrDailyQuota` 分支由
+  `CooldownUntilTimestamp(uid, ...)`（封账号）改为 `CoolModelUntil(uid, model, reset)`（只封模型）。
+  解析不到重置时刻时退到次日 04:00（新增本地 `nextDay4AMLocal`，不复用 pool 的未导出函数）。
+- `pickForModel` 增加 `model` 参数，`chatCompletions` 传入 `peek.Model`。
+- 模型级冷却**持久化**：`stateAccount.ModelUntil` 落盘/加载，加载时丢弃已过期条目防无限累积。
+- `pool.Status` 新增 `model_cooling`（模型 → 解封时刻）；admin「分调用」账号表新增「模型冷却」列，
+  鼠标悬停显示解封时间。账号状态仍显示"健康"，因为账号本身确实可用。
+
+### 验证
+- `go test ./...` 全绿。新增回归 `TestDailyQuotaCoolsOnlyThatModel`：断言 6004 后
+  ①账号 `Cooling == false` ②该模型被标记冷却到 21:33 ③换模型仍能选中该账号 ④同模型被跳过。
+- 线上端到端（force global 区打 `deepseek-v4.1-flash`）：
+  - 账号 `cooling=false`，`model_cooling={deepseek-v4.1-flash: 2026-10-18 21:33:33}`
+  - 同账号 `glm-5.3` / `kimi-k3` / `step-5-preview` 三个模型全部返回 200
+
+### 运维坑（本次踩到，记下来）
+- 改 `state.json` 清冷却必须**先停 proxy 和 watchdog**。watchdog（`watchdog.ps1`，由 `watchdog.vbs`
+  以 wscript 启动）会在秒级把 proxy 拉起来，proxy 启动后又把内存里的旧状态 flush 回 state.json，
+  把手工清理覆盖掉。症状是"清了又回来"，容易误判成代码没生效。
+- 验证运行中的二进制是否含新代码：直接 grep exe 里的符号（如 `model_cooling`）。
+
+## 2026-10-18 · v19.1：6004 当日额度耗尽精确冷却 + 附加密钥表单三项修复
+
+### 一、`code 6004` 冷却误判（核心 bug）
+- 问题：上游 6004 是「当日额度耗尽」，文案带 `your usage will reset at <时间>`；原代码只按 HTTP 429
+  判为 `ErrSoftRate`，给 30 分钟软冷却。结果是账号 30 分钟后被放回池子，随后整夜反复打这个已耗尽
+  的号、反复失败，直到上游真正重置。
+- 新增 `upstream.ErrDailyQuota`（`String()` = `daily_quota`）与 `dailyQuotaMarkers`
+  （`your usage will reset at` / `usage will reset at` / `当日额度` / `今日额度已用完`）。
+  分类优先级置于 429 判定之前。
+- 新增 `upstream.DailyQuotaReset(body) time.Time`：从响应体解析重置时刻，按 **UTC+8** 解释；
+  支持 `2006-01-02 15:04:05`、`2006-01-02 15:04`、`/` 分隔与 `T` 分隔四种写法。
+- 新增 `pool.CooldownUntilTimestamp(uid, until, kind, fallback, reason)`：冷却到指定时刻，
+  时刻已过或为零值时退回 fallback。
+- `handler.applyErrorPolicy` 增加 `body` 参数与 `ErrDailyQuota` 分支：解析到重置时刻就冷却到那一刻
+  （`CoolHard`，reason 带「当日额度耗尽，重置于 …」）；**解析不到则退到次日 04:00，绝不回落到短软冷却**。
+- 测试：`TestClassify` 增两条 6004 用例（429 与 200 各一），新增 `TestDailyQuotaReset`
+  断言解析值与 UTC+8 偏移。
+
+### 二、附加密钥表单三项修复（仅 `admin.html`）
+- **编辑表单自动缩回**：5 秒轮询 `loadAll()` → `renderKeys()` 重建 `#keyBody`，把 `#keyEditRow`
+  一起冲掉；原来只挡了 `creatingKey`。改为 `if(creatingKey||editingKeyId)return`，并把
+  `editingKeyId` 提到顶部与 `creatingKey` 同处声明（原位置的 `let` 已删除，避免重复声明）。
+- **到期时间不再手输**：`text` 改为 `type="datetime-local"` + 5 个预设芯片
+  （永久 / 7 天 / 30 天 / 90 天 / 1 年），新增 `bindExpChips(p)` 负责换算与选中态；
+  `collectKeyForm` 把 `T` 还原成空格，仍是后端要求的 `2006-01-02 15:04`。
+- **默认值不再含糊**：并发/RPM 占位符改为 `留空 = 默认 6` / `留空 = 默认 60`（取 `keyDefaults`），
+  表单下方补一行说明「留空并发 = 6 路同时在线；留空每分钟次数 = 60 次；到期留空 = 永久。填 0 表示不限」；
+  密钥表格里未设限的行由 `6` 改为 `默认 6`。
+
+### 三、回归测试跟随 429 语义
+- 上一版把「池满」从 503 改成 429，`handler_test` / `logging_test` 仍断言 503，导致 5 个测试失败。
+  统一改为 429（`TestChatAllUnavailableReturns503` 更名 `...Returns429`），并同步日志断言 `| 429 |`。
+  healthz 的 503 语义保持不变。
+
+### 验证
+- `go test ./...` 全部通过（upstream / pool / server / auth / scheduler / session / redisstore / cmd）。
+- `go build -ldflags "-s -w"` 成功，进程重启后 `/healthz` 返回 `{"healthy":2,"total":2}`。
+- 线上 HTML 实测含 `bindExpChips`、`datetime-local`、`creatingKey||editingKeyId`、`kchip`。
+- 浏览器实测：编辑行打开后等 8 秒（跨过 5 秒轮询）仍在，输入值保留；`kf_exp_edit` 为
+  `datetime-local`；点「30 天」得到 `2026-11-17T00:42`、点「永久」清空字段。
+
 ## 2026-09-27 · v18.4：上游 400 直接透传，不再误报 503
 
 ### 问题

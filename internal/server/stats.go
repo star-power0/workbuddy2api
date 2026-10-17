@@ -52,11 +52,38 @@ type statsStore struct {
 	mu       sync.Mutex
 	Total    totals              `json:"total"`
 	Days     map[string]*dayStat `json:"days"`
+	Keys     map[string]*keyTotals `json:"keys,omitempty"` // 分 key 维度聚合
 	dirty    bool
 	flushing bool
 	loaded   bool
 	path     string
 	pathOnce sync.Once
+}
+
+// keyTotals 单个分 key 的累计 + 逐日用量。
+type keyTotals struct {
+	Since string                  `json:"since"`
+	Total keyCounters             `json:"total"`
+	Days  map[string]*keyDayStat  `json:"days"`
+}
+
+// keyCounters 用量计数（累计与单日共用）。
+type keyCounters struct {
+	Requests int64   `json:"requests"`
+	Errors   int64   `json:"errors"`
+	InTok    int64   `json:"in_tok"`
+	OutTok   int64   `json:"out_tok"`
+	Credit   float64 `json:"credit"`
+}
+
+// keyDayStat 分 key 的单日聚合。
+type keyDayStat struct {
+	Date     string  `json:"date"`
+	Requests int64   `json:"requests"`
+	Errors   int64   `json:"errors"`
+	InTok    int64   `json:"in_tok"`
+	OutTok   int64   `json:"out_tok"`
+	Credit   float64 `json:"credit"`
 }
 
 var stats = &statsStore{}
@@ -89,6 +116,11 @@ func (s *statsStore) load() {
 
 // record 请求出口调用（chatStat.done 内）；token/积分 <0 视为 usage 缺失，按 0 计入。
 func (s *statsStore) record(model string, status int, inToks, outToks int, credit float64, ttfbMs int64) {
+	s.recordForKey("", model, status, inToks, outToks, credit, ttfbMs)
+}
+
+// recordForKey 同上，但额外按分 key 维度聚合（keyID 为空 = 主 key / 分区 key，只记全局）。
+func (s *statsStore) recordForKey(keyID, model string, status int, inToks, outToks int, credit float64, ttfbMs int64) {
 	if !chatLogEnabled {
 		return
 	}
@@ -145,6 +177,45 @@ func (s *statsStore) record(model string, status int, inToks, outToks int, credi
 	}
 	if s.Total.Since == "" {
 		s.Total.Since = day
+	}
+	// 分 key 维度聚合（只统计附加密钥；主 key / 分区 key 不占 key 额度面板）
+	if keyID != "" {
+		if s.Keys == nil {
+			s.Keys = map[string]*keyTotals{}
+		}
+		k := s.Keys[keyID]
+		if k == nil {
+			k = &keyTotals{Since: day, Days: map[string]*keyDayStat{}}
+			s.Keys[keyID] = k
+		}
+		k.Total.Requests++
+		k.Total.InTok += in
+		k.Total.OutTok += out
+		k.Total.Credit += cr
+		if isErr {
+			k.Total.Errors++
+		}
+		kd := k.Days[day]
+		if kd == nil {
+			kd = &keyDayStat{Date: day}
+			k.Days[day] = kd
+		}
+		kd.Requests++
+		kd.InTok += in
+		kd.OutTok += out
+		kd.Credit += cr
+		if isErr {
+			kd.Errors++
+		}
+		// 逐 key 的天桶同样按 statsKeepDays 修剪
+		if len(k.Days) > statsKeepDays {
+			cut := now.AddDate(0, 0, -statsKeepDays+1).Format("2006-01-02")
+			for kk := range k.Days {
+				if kk < cut {
+					delete(k.Days, kk)
+				}
+			}
+		}
 	}
 	s.pruneLocked(now)
 	s.dirty = true

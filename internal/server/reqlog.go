@@ -24,6 +24,7 @@ type RequestEntry struct {
 	Mode   string `json:"mode"` // stream | sync
 	Status int    `json:"status"`
 	UID    string `json:"uid"` // 前 8 位
+	KeyName string `json:"key_name,omitempty"` // 命中的附加密钥名称（主 key 为空）
 	TTFBMs int64  `json:"ttfb_ms"` // -1 = 无（非流式无首字概念）
 	InToks int    `json:"in_toks"`  // -1 = usage 缺失
 	OutToks int   `json:"out_toks"` // -1 = usage 缺失

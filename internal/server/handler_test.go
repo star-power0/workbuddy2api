@@ -418,7 +418,47 @@ func TestChatBodyAtLimitPasses(t *testing.T) {
 	}
 }
 
-func TestChatAllUnavailableReturns503(t *testing.T) {	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
+// TestDailyQuotaCoolsOnlyThatModel 是 6004 的关键回归：
+// 上游说 "alternatively, you can switch to the other models"，所以一个模型额度耗尽
+// 只能封该模型，同账号的其他模型必须继续可用（实测同一 global 账号 deepseek 429 时
+// glm-5.3 / kimi-k3 / step-5-preview 都是 200）。
+func TestDailyQuotaCoolsOnlyThatModel(t *testing.T) {
+	p := testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999})
+	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
+		return 429, `{"code":6004,"msg":"usage exceeds frequency limit, but don't worry, your usage will reset at 2026-10-18 21:33:33 UTC+8, alternatively, you can switch to the other models to continue using it."}`, false
+	})
+	h := NewHandler(Config{Pool: p, Upstream: up})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions",
+		strings.NewReader(`{"model":"glm-5.2","messages":[]}`)))
+
+	// 该账号整体不能被冷却：否则同账号其他模型会被一起封死。
+	st, _ := p.Status("u1")
+	if st.Cooling {
+		t.Fatalf("6004 must NOT cool the whole account: %+v", st)
+	}
+	// 但 glm-5.2 这个模型必须被标记冷却到上游给的重置时刻。
+	mc := p.ModelCooldowns("u1")
+	until, ok := mc["glm-5.2"]
+	if !ok {
+		t.Fatalf("model glm-5.2 should be cooled, got %+v", mc)
+	}
+	if until.Hour() != 21 || until.Minute() != 33 {
+		t.Fatalf("unexpected model cooldown until=%v", until)
+	}
+	// 同账号的其他模型不受影响：不同 model 仍能选到该账号。
+	if a := p.PickExcludingModel("other-model", map[string]bool{}); a == nil {
+		t.Fatal("other model should still select this account")
+	}
+	// 同一模型不再选到它（避免反复打已耗尽的模型）。
+	if a := p.PickExcludingModel("glm-5.2", map[string]bool{}); a != nil {
+		t.Fatalf("cooled model should be skipped, got %s", a.UID)
+	}
+}
+
+func TestChatAllUnavailableReturns429(t *testing.T) {
+	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
 		return 402, `{"code":1,"msg":"余额不足"}`, false
 	})
 	h := NewHandler(Config{
@@ -428,7 +468,7 @@ func TestChatAllUnavailableReturns503(t *testing.T) {	up := newFakeUpstream(t, f
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"glm-5.2","messages":[]}`))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != 503 {
+	if rec.Code != 429 {
 		t.Errorf("code=%d body=%s", rec.Code, rec.Body)
 	}
 	var e map[string]any
@@ -447,7 +487,7 @@ func TestChatSessionDeadDisables(t *testing.T) {
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"glm-5.2","messages":[]}`))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != 503 {
+	if rec.Code != 429 {
 		t.Errorf("code=%d", rec.Code)
 	}
 	st, _ := p.Status("u1")
@@ -471,7 +511,7 @@ func TestChatTransportErrorDoesNotPenalize(t *testing.T) {
 	h := NewHandler(Config{Pool: p, Upstream: up})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"glm-5.2","messages":[]}`)))
-	if rec.Code != 503 {
+	if rec.Code != 429 {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
 	}
 	st, _ := p.Status("u1")
@@ -490,7 +530,7 @@ func TestChatHTTP5xxPenalizes(t *testing.T) {
 	h := NewHandler(Config{Pool: p, Upstream: up})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"glm-5.2","messages":[]}`)))
-	if rec.Code != 503 {
+	if rec.Code != 429 {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
 	}
 	st, _ := p.Status("u1")
