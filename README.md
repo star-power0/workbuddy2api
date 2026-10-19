@@ -17,7 +17,7 @@
 | 积分 | 国内约 699/700，自动签到 09:00 / 21:00（两区各自签到） |
 | 工具调用 | ✅ 完整支持（本机执行，agent 后端可用） |
 | 请求体上限 | **32 MiB**（`handler.go` `maxBodyBytes`）；超限返回 413 `request_too_large` |
-| 已知问题 | 详见 CHANGELOG.md（最新 v18.2：admin 台重做 + 多密钥/用量统计 + 桌面直达） |
+| 已知问题 | 详见 CHANGELOG.md（最新 v19.3：Intl 网关 11128 渠道校验修复——会话头族 + X-CodeBuddy-Request） |
 
 ## 功能特性
 
@@ -257,6 +257,10 @@ Disabled ←────┘ (session 死亡，永久)
 
 ## 稳定性设计
 
+- **风控指纹（v19.3）**：chat 出站恒带官方客户端会话头族（`X-Conversation-ID` / `X-Conversation-Request-ID` /
+  `X-Conversation-Message-ID` / `X-Request-ID` / `X-Root-Request-ID` / `X-Trace-ID`，值取 body 会话键或随机 32-hex）
+  + `X-CodeBuddy-Request: 1`——上游 Intl 网关 2026-10-19 起缺头即 11128「渠道校验失败」拒收
+  （实测只验存在性不验值，单头不够需整族）；签到/积分/模型列表不受该闸影响，不加。详见 CHANGELOG v19.3。
 - **防雪崩**：上游 4xx/5xx 轮转重试（不直接返回），404 短冷却 60s 不累计失败
 - **请求体上限**：`maxBodyBytes` = 32 MiB，超限由 `http.MaxBytesReader` 返回 **413 `request_too_large`**
   并落 stderr 日志。**勿改回 `io.LimitReader`**——它会静默截断超限请求体，使 JSON 变半截、

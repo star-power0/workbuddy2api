@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"workbuddy2api/internal/auth"
+	"workbuddy2api/internal/session"
 )
 
 // ErrKind 错误分类，pool 据此决定冷却时长。
@@ -304,6 +305,9 @@ func (c *Client) ChatStream(a *auth.Auth, body []byte) (rc io.ReadCloser, status
 		return nil, 0, nil, err
 	}
 	ChatHeaders(req, a)
+	// 会话头族（2026-10-19 Intl 网关 11128 渠道校验修复）：conversationID 取
+	// body 会话键（metadata.conversation_id / conversation_id），空则头内回落。
+	InjectConversationHeaders(req, session.ExtractKey(body))
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		log.Printf("chat_stream uid=%s: transport error: %v", a.UID, err)

@@ -171,6 +171,72 @@ func TestChatStreamSendsHeadersAndStreamTrue(t *testing.T) {
 	}
 }
 
+// isHex32 判断是否 32 位 hex（官方 conversationRequestId 同形）。
+func isHex32(s string) bool {
+	if len(s) != 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// TestChatStreamConversationHeaders 验证 2026-10-19 Intl 网关 11128 渠道校验修复：
+// chat 出站必须携带完整会话头族（社区证据 cpa-multi-plugins#43/#44、workbuddy-bridge#1：
+// 上游校验存在性而非取值，但单个头不够，需整族齐发）。
+func TestChatStreamConversationHeaders(t *testing.T) {
+	var got http.Header
+	c := testClient(func(r *http.Request) (*http.Response, error) {
+		got = r.Header.Clone()
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader("data: [DONE]\n\n")),
+		}, nil
+	})
+	a := &auth.Auth{AccessToken: "at", UID: "u1"}
+	// body 带 metadata.conversation_id → X-Conversation-ID 必须透传该值。
+	if _, status, _, err := c.ChatStream(a, []byte(`{"model":"glm-5.2","metadata":{"conversation_id":"conv-123"},"messages":[]}`)); err != nil || status != 200 {
+		t.Fatalf("chat: status=%d err=%v", status, err)
+	}
+	if got.Get("X-Conversation-ID") != "conv-123" {
+		t.Errorf("X-Conversation-ID = %q, want conv-123", got.Get("X-Conversation-ID"))
+	}
+	for _, h := range []string{
+		"X-Conversation-Request-ID", "X-Conversation-Message-ID",
+		"X-Request-ID", "X-Root-Request-ID", "X-Trace-ID",
+	} {
+		if !isHex32(got.Get(h)) {
+			t.Errorf("%s = %q, want 32-hex", h, got.Get(h))
+		}
+	}
+	if got.Get("X-Conversation-Message-ID") != got.Get("X-Request-ID") {
+		t.Errorf("message-level ids diverged: conv-msg=%q req-id=%q",
+			got.Get("X-Conversation-Message-ID"), got.Get("X-Request-ID"))
+	}
+	if got.Get("X-Conversation-Request-ID") != got.Get("X-Root-Request-ID") {
+		t.Errorf("turn-level ids diverged: conv-req=%q root=%q",
+			got.Get("X-Conversation-Request-ID"), got.Get("X-Root-Request-ID"))
+	}
+	if got.Get("X-Conversation-Request-ID") == got.Get("X-Conversation-Message-ID") {
+		t.Errorf("turn id and message id must differ (both %q)", got.Get("X-Conversation-Request-ID"))
+	}
+	if got.Get("X-CodeBuddy-Request") != "1" {
+		t.Errorf("X-CodeBuddy-Request = %q, want 1", got.Get("X-CodeBuddy-Request"))
+	}
+	// body 无会话键 → X-Conversation-ID 回落生成（恒在，缺头即被渠道校验拒收）。
+	if _, status, _, err := c.ChatStream(a, []byte(`{"model":"glm-5.2","messages":[]}`)); err != nil || status != 200 {
+		t.Fatalf("chat(no conv): status=%d err=%v", status, err)
+	}
+	if !isHex32(got.Get("X-Conversation-ID")) {
+		t.Errorf("fallback X-Conversation-ID = %q, want 32-hex", got.Get("X-Conversation-ID"))
+	}
+}
+
 func TestFetchModelsEffortsDriveBodyDowngrade(t *testing.T) {
 	var outbound []byte
 	c := testClient(func(r *http.Request) (*http.Response, error) {

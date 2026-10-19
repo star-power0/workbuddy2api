@@ -3,6 +3,8 @@
 package upstream
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 
 	"workbuddy2api/internal/auth"
@@ -29,10 +31,47 @@ func CommonHeaders(req *http.Request, a *auth.Auth) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/plain, */*")
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	// X-CodeBuddy-Request: 1 官方客户端所有 API 请求必带的风控闸门头
+	// （对齐 HanawaBanana 延续仓库 CommonHeaders；缺头可能被渠道校验判为非官方客户端）。
+	req.Header.Set("X-CodeBuddy-Request", "1")
 	origin := originRefererFor(a)
 	req.Header.Set("Origin", origin)
 	req.Header.Set("Referer", origin+"/")
 	req.Header.Set("User-Agent", clientUA)
+}
+
+// newTraceID 生成 32 位 hex 随机串（UUID v4 去横线形态，与官方客户端
+// conversationRequestId 同形）。crypto/rand 失败时退回全 0 串——上游渠道校验
+// 只看头存在性不看值（workbuddy-bridge#1 A/B 实测），退化为常量仍可通过。
+func newTraceID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "00000000000000000000000000000000"
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// InjectConversationHeaders 注入官方客户端会话头族（2026-10-19 Intl 网关 11128
+// 「request illegal / 渠道校验失败」的修复；社区证据 cpa-multi-plugins#43/#44、
+// workbuddy-bridge#1：上游校验头族的**存在性**而非取值——多个头同时塞常量都能过，
+// 但单个头不够，需整族齐发）。头族分工：
+//   - X-Conversation-ID：会话级，多轮稳定；conversationID 取 body 会话键
+//     （session.ExtractKey），为空时回落 messageID（保证恒在——缺头即拒收）
+//   - X-Conversation-Request-ID：对话轮级聚合键，必发
+//   - X-Conversation-Message-ID / X-Request-ID：消息级，每请求独立
+//   - X-Root-Request-ID / X-Trace-ID：根请求与链路追踪，同轮级键
+func InjectConversationHeaders(req *http.Request, conversationID string) {
+	messageID := newTraceID()
+	turnID := newTraceID()
+	if conversationID == "" {
+		conversationID = messageID
+	}
+	req.Header.Set("X-Conversation-ID", conversationID)
+	req.Header.Set("X-Conversation-Request-ID", turnID)
+	req.Header.Set("X-Conversation-Message-ID", messageID)
+	req.Header.Set("X-Request-ID", messageID)
+	req.Header.Set("X-Root-Request-ID", turnID)
+	req.Header.Set("X-Trace-ID", turnID)
 }
 
 // ChatHeaders 在 common 之上加 chat 专属的账号头。

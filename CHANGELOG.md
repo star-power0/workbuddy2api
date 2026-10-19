@@ -1,5 +1,48 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-10-20 · v19.3：Intl 网关 11128「request illegal」修复 —— 会话头族 + X-CodeBuddy-Request
+
+### 症状
+- 2026-10-19 晚起，global 区账号（`<uid>`，workbuddy.ai）全部 chat 请求 400：
+  `{"code":11128,"msg":"request illegal","displayMsg":{"en":"Request blocked. Please send it again","zh":"请求被拦截，请重新发送"},...}`；
+  CN 账号（`<uid>`）同时段全部 200，不受影响。pool 轮转重试靠 CN 号顶着，DSH 侧偶发透传 400。
+
+### 根因（社区证据，均为 10-17～10-19 一线反馈）
+- 腾讯 **Intl 网关上线了「会话头族」渠道校验**：缺 `X-Conversation-*` 头族即 11128 拒收，
+  displayMsg 与本机报错逐字一致（mmqz/cpa-multi-plugins#43/#44：#44 记录 10-19 当天 Intl 加入拦截浪潮）。
+- **校验只看头存在性、不看取值**：多个头同时塞常量 `"1"` 都能过，但单个头不够、需整族齐发
+  （hanhan1223/workbuddy-bridge#1 的 A/B 实测）；UA / `X-IDE-*` / b3 均非必要条件。
+- 原上游仓库 Sliverkiss/workbuddy2api **已删库（404）**；修法取自继任仓库
+  HanawaBanana/workbuddy2api 的 `injectConversationHeaders`（其注释明写「缺头会被判为非官方客户端并拒收」）。
+- 另有 Ebony-Vinyl/dsh-our-free-model#490 报告 10-19 19:00 后疑似第三道闸门（三个会话头齐了仍拦）——
+  本机实测**未复现**：会话头族 + 既有 ensureLeadingSystem 即恢复 200，无需设备指纹（X-Device-Token 等）。
+  若后续再拦，按 v13 先例回继任仓库摘 `X-Machine-ID`/`X-Session-ID`/归属头组。
+
+### 修复（internal/upstream）
+- `headers.go` 新增 `InjectConversationHeaders(req, conversationID)`：出站 chat 请求恒带六头——
+  `X-Conversation-ID`（body 会话键 `session.ExtractKey`，空则回落 messageID，保证恒在）、
+  `X-Conversation-Request-ID`（轮级键）、`X-Conversation-Message-ID` = `X-Request-ID`（消息级，每请求独立）、
+  `X-Root-Request-ID` = `X-Trace-ID`（同轮级键）。ID 为 32 位 hex（crypto/rand，UUID 去横线形态，
+  与官方 conversationRequestId 同形；rand 失败退常量——校验只看存在性）。
+- `CommonHeaders` 新增 `X-CodeBuddy-Request: 1`（官方客户端所有 API 必带的闸门头，对齐继任仓库）。
+- `client.go` `ChatStream` 出站前调用 `InjectConversationHeaders(req, session.ExtractKey(body))`。
+- 只动 chat 路径：签到/积分/模型列表/refresh 未加会话头（社区证据：仅推理接口被拦）。
+
+### 测试
+- 新增 `TestChatStreamConversationHeaders`：断言六头齐发、conversation_id 透传、
+  消息级/轮级 ID 同值关系与独立性、无会话键时回落恒在、`X-CodeBuddy-Request=1`。
+- 修复 `TestDailyQuotaCoolsOnlyThatModel` 夹具腐烂：6004 重置时刻原为硬编码
+  `2026-10-18 21:33:33`，10-20 起过期 → `ModelCooldowns` 按「已解封」过滤返回空 map，测试必挂；
+  改为动态未来 2 小时（UTC+8，与 `DailyQuotaReset` 解析时区一致）。**该失败与本次改动无关，HEAD 上即挂**。
+- `go build` / `go vet` / `go test ./... -count=1` 全绿（8 包）。
+
+### 验证（线上端到端）
+- 新二进制重启后（watchdog 拉起，旧版留 `workbuddy-proxy.exe.old` 回滚点）：
+  - global 区 `deepseek-v4.1-flash` 非流式：400 → **200**（`OK-WB`）；
+  - CN 区 `deepseek-v4.1-flash`：200 无回归；
+  - global 区 `glm-5.3` 流式：15 chunks + `[DONE]` 正常收尾；
+  - 请求日志：`<uid>`（global）恢复出 200。
+
 ## 2026-10-18 · v19.2：**修正 v19.1 的错误** —— 6004 是单模型额度，不是账号级
 
 ### v19.1 错在哪（重要，别再犯）

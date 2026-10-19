@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -424,8 +425,15 @@ func TestChatBodyAtLimitPasses(t *testing.T) {
 // glm-5.3 / kimi-k3 / step-5-preview 都是 200）。
 func TestDailyQuotaCoolsOnlyThatModel(t *testing.T) {
 	p := testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at1", ExpiresAt: 9999999999})
+	// 重置时刻必须动态取未来值（UTC+8，与 DailyQuotaReset 解析时区一致）：
+	// 固定时刻会随日期腐烂——一旦过期，ModelCooldowns 按"已解封"过滤返回空 map，
+	// 测试在 2026-10-20 起必然失败（实测踩坑）。
+	loc := time.FixedZone("UTC+8", 8*3600)
+	reset := time.Now().In(loc).Add(2 * time.Hour)
+	body := fmt.Sprintf(`{"code":6004,"msg":"usage exceeds frequency limit, but don't worry, your usage will reset at %s UTC+8, alternatively, you can switch to the other models to continue using it."}`,
+		reset.Format("2006-01-02 15:04:05"))
 	up := newFakeUpstream(t, func(authz string) (int, string, bool) {
-		return 429, `{"code":6004,"msg":"usage exceeds frequency limit, but don't worry, your usage will reset at 2026-10-18 21:33:33 UTC+8, alternatively, you can switch to the other models to continue using it."}`, false
+		return 429, body, false
 	})
 	h := NewHandler(Config{Pool: p, Upstream: up})
 
@@ -444,8 +452,8 @@ func TestDailyQuotaCoolsOnlyThatModel(t *testing.T) {
 	if !ok {
 		t.Fatalf("model glm-5.2 should be cooled, got %+v", mc)
 	}
-	if until.Hour() != 21 || until.Minute() != 33 {
-		t.Fatalf("unexpected model cooldown until=%v", until)
+	if until.Hour() != reset.Hour() || until.Minute() != reset.Minute() {
+		t.Fatalf("unexpected model cooldown until=%v want~%v", until, reset)
 	}
 	// 同账号的其他模型不受影响：不同 model 仍能选到该账号。
 	if a := p.PickExcludingModel("other-model", map[string]bool{}); a == nil {
