@@ -171,8 +171,10 @@ func sanitizeMessages(messages []any) bool {
 		}
 		// content 与 tool_calls 各自独立判断：content 可以为 null（工具调用轮），
 		// 早期版本在此 continue，导致这类消息的 tool_calls 完全不被净化。
+		role, _ := m["role"].(string)
+		identity := isIdentityRole(role)
 		if c, ok := m["content"]; ok {
-			if nc, ch := sanitizeContent(c); ch {
+			if nc, ch := sanitizeContentScoped(c, identity); ch {
 				m["content"] = nc
 				changed = true
 			}

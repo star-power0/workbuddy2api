@@ -15,10 +15,15 @@
   },
   "schedule": {
     "checkin_hours": [9, 21],
+    "checkin_jitter_minutes": 15,
     "keepalive_hours": [22]
   },
   "upstream": {
     "timeout_seconds": 120
+  },
+  "identity": {
+    "ua_cn": "WorkBuddy/5.8.3 WorkBuddy/5.8.3 CLI/2.161.0",
+    "ua_global": "WorkBuddy/5.8.4 WorkBuddy/5.8.4 CLI/2.161.0"
   },
   "features": {
     "sanitize_blacklist_fingerprints": true

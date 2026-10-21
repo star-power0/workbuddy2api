@@ -821,6 +821,11 @@ func (h *Handler) applyErrorPolicy(uid string, kind upstream.ErrKind, body, mode
 		h.cfg.Pool.Cooldown(uid, pool.CoolSoft, h.cfg.SoftCooldown, "429 rate limit")
 	case upstream.ErrSessionDead:
 		h.cfg.Pool.Disable(uid, "12153 session dead")
+	case upstream.ErrBanned:
+		// 11140 = 账号被上游风控限制（封号）。冷却/换模型都不会自愈，
+		// 继续轮转只会把这个已受限的号反复打向上游、加重处置。立即禁用等人工处理。
+		h.cfg.Pool.Disable(uid, "11140 账号被上游限制（异常行为）")
+		log.Printf("chat uid=%s: BANNED by upstream (11140) — account disabled, manual action required", uid)
 	case upstream.ErrNotFound:
 		// 404 短冷却（软冷却），防雪崩。
 		h.cfg.Pool.Cooldown(uid, pool.CoolSoft, h.cfg.SoftCooldown, "upstream 404")

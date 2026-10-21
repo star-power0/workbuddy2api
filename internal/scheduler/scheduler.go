@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +56,9 @@ type Config struct {
 	Upstream       *upstream.Client
 	CheckinHours   []int // 默认 [9, 21]
 	KeepaliveHours []int // 默认 [22]
+	// JitterMinutes 定时任务最多向后随机偏移的分钟数（0 = 准点，保持旧行为）。
+	// 准点、分秒不差的签到是最直白的机器特征；官方客户端不会这样。
+	JitterMinutes int
 }
 
 // Scheduler 调度器。
@@ -92,18 +96,28 @@ func nextFire(now time.Time, hours []int) time.Time {
 	return earliest
 }
 
+// jitterAfter 给触及时刻加向后随机偏移（0..maxMinutes 分钟）。
+// 只往后推，不会落到整点之前，避免同一整点被重复触发。
+func jitterAfter(t time.Time, maxMinutes int) time.Time {
+	if maxMinutes <= 0 {
+		return t
+	}
+	return t.Add(time.Duration(rand.Intn(maxMinutes*60+1)) * time.Second)
+}
+
 // Run 主循环，阻塞直到 ctx 取消。
 func (s *Scheduler) Run(ctx context.Context) {
 	all := append(append([]int{}, s.cfg.CheckinHours...), s.cfg.KeepaliveHours...)
 	for {
-		next := nextFire(time.Now(), all)
-		timer := time.NewTimer(time.Until(next))
+		fireAt := jitterAfter(nextFire(time.Now(), all), s.cfg.JitterMinutes)
+		timer := time.NewTimer(time.Until(fireAt))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
 		case <-timer.C:
-			h := time.Now().Hour()
+			// 用计划时刻判定触发的是哪一档：带抖动后 time.Now() 可能已跨过整点边界。
+			h := fireAt.Hour()
 			if contains(s.cfg.CheckinHours, h) {
 				s.runCheckin("scheduled")
 			}

@@ -53,7 +53,18 @@ type Config struct {
 	Schedule struct {
 		CheckinHours   []int `json:"checkin_hours"`   // [9,21]
 		KeepaliveHours []int `json:"keepalive_hours"` // [22]
+		// CheckinJitterMinutes 定时任务向后随机偏移上限（分钟），0 = 准点。
+		// 准点签到是明显的机器特征，默认打散。
+		CheckinJitterMinutes int `json:"checkin_jitter_minutes"`
 	} `json:"schedule"`
+
+	// Identity 出站客户端身份（UA）。空 = 用编译期默认值（对齐官方当前版本）。
+	// 上游按 UA 里的版本号识别「是否官方客户端」，每发一版就抬高闸门；
+	// 配置化后不必重新编译即可对齐。
+	Identity struct {
+		UACN     string `json:"ua_cn"`     // 国内区 UA，如 "WorkBuddy/5.8.3 WorkBuddy/5.8.3 CLI/2.161.0"
+		UAGlobal string `json:"ua_global"` // 国际区 UA
+	} `json:"identity"`
 
 	Upstream struct {
 		TimeoutSeconds int `json:"timeout_seconds"` // 默认 120
@@ -104,6 +115,7 @@ func Default() *Config {
 	c.Cooldown.SoftRate = "60s"
 	c.Schedule.CheckinHours = []int{9, 21}
 	c.Schedule.KeepaliveHours = []int{22}
+	c.Schedule.CheckinJitterMinutes = 15
 	c.Upstream.TimeoutSeconds = 120
 	c.Features.SanitizeBlacklistFingerprints = true
 	c.Pool.MaxInFlight = 3

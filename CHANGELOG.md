@@ -1,5 +1,70 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-10-22 · v20.0：风控升级应对（2026-10 封号潮）——身份对齐 + 品牌词脱敏 + 头族血缘 + 封号熔断
+
+### 背景（2026-10-19 ~ 10-21 一线证据）
+- 腾讯 10-19 起 Intl 网关上会话头族校验（v19.3 已修），10-21 进入**账号处置阶段**：
+  linux.do 当天多个「workbuddy封号了」帖，上游返回 **11140**「账号存在异常行为，已被限制使用」；
+  `linguo2625469/workbuddy2api-panel#197` 同样报 `account banned by upstream (11140)`。
+- `corrinehu/dsh-workbuddy-connect` 作者 10-20 宣布停更（仓库 10-22 下线）；
+  原上游 Sliverkiss 库已 404；多项目同时停止维护（linux.do/3053636）。
+- 社区实证的识别途径：**客户端身份/版本不符**（3047479：「识别到了客户端类型不是workbuddy，
+  换 magpie 正常」）、**单 IP 双区混跑**（3036024：1 国 1 际同机，国际号半天被封）、
+  **system 内容指纹**（`ardeyouxipianyi/workbuddy2api-hub#570`：DSH 系统提示残留品牌词
+  `DeepSeek Harness` 在 CN 区稳定 400/11-128，中性化即 200）。
+- 出站身份版本基准：继任仓库 10-18 实跑对齐 **CN 5.8.3 / CLI 2.161.0，INTL 5.8.4 / CLI 2.161.0**
+  （本机原值 5.5.4 / CLI 2.137.1 已落后三代）。
+
+### 改动（internal/upstream / internal/scheduler / cmd/server / config）
+1. **双区身份版本对齐 + 配置化**（`headers.go`）：`clientUA` 单常量拆成 `uaCN`/`uaGlobal`
+   双区可覆盖（`config.json` 新增 `identity.ua_cn` / `identity.ua_global`，空值回落编译期默认），
+   `SetUserAgents` / `UserAgentFor` / `ActiveUserAgents`；启动日志打印双区身份便于核对。
+   `/console/enterprises/personal/models` 的桌面目录视角沿用 `WorkBuddy/5.5.2`（换版本会切目录，刻意保留）。
+2. **会话头族血缘修复**（`headers.go`）：`turnRegistry` 按 body 会话键缓存轮级 ID
+   （`X-Conversation-Request-ID` / `X-Root-Request-ID` / `X-Trace-ID` 同一轮内稳定，30 分钟 TTL、
+   32 跳上限换新、4096 容量惰性清理）；消息级 `X-Conversation-Message-ID` / `X-Request-ID` 保持逐请求独立。
+   原实现四个 ID 全部每请求随机——上游一旦从「验存在性」升级到「验头间对应关系」即暴露。
+3. **system 品牌词中性化**（新文件 `sanitize_scope.go` + `sanitize.go` 接线）：
+   `(?i)deepseek[ \t_-]*harness` → `the runtime`，**仅作用于 system/developer**；
+   user 正文 / assistant 历史 / 工具参数原样保留（不改坏用户数据）。既有黑名单指纹层行为不变
+   （`sanitizeTextScoped(text,false)` 与旧 `sanitizeText` 逐字一致，回归钉死）。
+4. **11140 封号熔断**（`client.go` + `handler.go`）：新增 `ErrBanned` 分类，识别
+   业务 code 11140 与「账号存在异常行为 / has been restricted / unusual activity」文案；
+   `applyErrorPolicy` 命中即 `Disable`（封号不可冷却自愈，继续轮转只会加重处置）+ 醒目 stderr 日志。
+5. **业务 code 判别**（`client.go`）：`hasBizCode(body, code)` 容错匹配 `"code":6004 / 11140`
+   （文案中英交替、措辞会改，code 不会）。
+6. **中文 6004 漏判修复**（`client.go`，空跑实测暴露）：
+   中文文案「您的使用量已超出频率限制，将在 … 重置，您也可以切换其他模型继续使用」
+   此前不含任何 marker，掉进 429 分支只冷却 60 秒，随后反复打已耗尽的模型。
+   修复：marker 补中文两条；`DailyQuotaReset` 增加「扫正文第一个日期时间串」兜底
+   （`dateTimeRe`），中英两种形态都能解析出 UTC+8 重置时刻。
+7. **签到/保活抖动**（`scheduler.go`）：`JitterMinutes`（config `schedule.checkin_jitter_minutes`，
+   默认 15）把整点准点触发向后随机推 0~N 分钟——分秒不差的整点签到是最直白的机器特征。
+   `Run` 改用计划时刻的 `Hour()` 判定触发档位（抖动后 `time.Now()` 可能跨整点）。
+8. **并发降档**（`config.json`）：`pool.max_in_flight` 10 → **2**（官方客户端量级；
+   单账号在途 10 是本次评估里最大的行为暴露面）。
+
+### 测试（internal/upstream/riskcontrol_test.go、internal/scheduler/jitter_test.go）
+- 双区 UA：默认值/配置覆盖/空串回落/三段式形态/`CommonHeaders` 按 Region 取 UA。
+- 头族血缘：同会话轮级 ID 稳定、跨会话不同、超 32 跳换新、TTL 过期换新；
+  `InjectConversationHeaders` 血缘断言（轮级跨请求同值、消息级逐请求异值、组内一致组间不同）。
+- 品牌词：system/developer 中性化（含 `DeepSeek-Harness`、`deepseekharness` 变体、多模态 text part）；
+  user/assistant 原样；非身份段与旧 `sanitizeText` 逐字一致。
+- 11140：code 与中英文案全命中 `ErrBanned`；普通 400 / 11-128 不误判。
+- 中文 6004：429/200 状态码下都判 `ErrDailyQuota`；中英重置时刻解析（UTC+8）；
+  `hasBizCode` 容忍空格形态。
+- 签到抖动：边界（0/负值关闭）、只向后推、不超上限、不跨整点小时。
+- `go build` / `go vet` / `go test ./...` 全绿（8 包）。
+
+### 部署
+- `workbuddy-proxy.exe` 重编（-ldflags "-s -w"，8.79MB），旧二进制留 `workbuddy-proxy.exe.old` 回滚点。
+- 线上端到端（重启后）：CN `glm-5.3` 200、GLOBAL `glm-5.3` 200（OK-WB）；
+  启动日志确认 `outbound identity: cn="WorkBuddy/5.8.3 …" global="WorkBuddy/5.8.4 …"`。
+
+### 风险提示（本轮没做、留给维护者决策的）
+- 单 IP 双区混跑仍是结构性风险（社区实证国际号先没）；备选：INTL 号(`<uid>`)停用或迁出。
+- 长会话（~49 万 token 实测触发渠道拦截）是使用侧行为，代理侧拦不住，DSH 侧超长会话建议开新会话。
+
 ## 2026-10-20 · v19.3：Intl 网关 11128「request illegal」修复 —— 会话头族 + X-CodeBuddy-Request
 
 ### 症状

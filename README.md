@@ -17,7 +17,7 @@
 | 积分 | 国内约 699/700，自动签到 09:00 / 21:00（两区各自签到） |
 | 工具调用 | ✅ 完整支持（本机执行，agent 后端可用） |
 | 请求体上限 | **32 MiB**（`handler.go` `maxBodyBytes`）；超限返回 413 `request_too_large` |
-| 已知问题 | 详见 CHANGELOG.md（最新 v19.3：Intl 网关 11128 渠道校验修复——会话头族 + X-CodeBuddy-Request） |
+| 已知问题 | 详见 CHANGELOG.md（最新 v20.0：2026-10 封号潮应对——身份对齐 + 品牌词脱敏 + 头族血缘 + 封号熔断） |
 
 ## 功能特性
 
@@ -257,10 +257,21 @@ Disabled ←────┘ (session 死亡，永久)
 
 ## 稳定性设计
 
-- **风控指纹（v19.3）**：chat 出站恒带官方客户端会话头族（`X-Conversation-ID` / `X-Conversation-Request-ID` /
-  `X-Conversation-Message-ID` / `X-Request-ID` / `X-Root-Request-ID` / `X-Trace-ID`，值取 body 会话键或随机 32-hex）
-  + `X-CodeBuddy-Request: 1`——上游 Intl 网关 2026-10-19 起缺头即 11128「渠道校验失败」拒收
-  （实测只验存在性不验值，单头不够需整族）；签到/积分/模型列表不受该闸影响，不加。详见 CHANGELOG v19.3。
+- **风控指纹（v20.0，2026-10 封号潮应对）**：
+  - 渠道头族：chat 出站恒带官方客户端会话头族（`X-Conversation-ID` / `X-Conversation-Request-ID` /
+    `X-Conversation-Message-ID` / `X-Request-ID` / `X-Root-Request-ID` / `X-Trace-ID`，
+    值取 body 会话键或随机 32-hex）+ `X-CodeBuddy-Request: 1`——上游 Intl 网关 2026-10-19 起缺头即
+    11128「渠道校验失败」拒收（实测只验存在性不验值，单头不够需整族）。
+    v20.0 起轮级 ID（Request/Root/Trace）按会话缓存、同一轮内稳定，修复原「每请求随机」的血缘破绽。
+  - 身份版本：双区 UA 对齐官方当前版（CN `WorkBuddy/5.8.3 WorkBuddy/5.8.3 CLI/2.161.0`、
+    INTL `WorkBuddy/5.8.4 WorkBuddy/5.8.4 CLI/2.161.0`），可在 `config.json` 的 `identity.ua_cn` /
+    `identity.ua_global` 覆盖（官方发版免编译对齐）；版本过旧会被判非官方客户端。
+  - 内容指纹：`sanitize_scope.go` 对 system/developer 追加品牌词中性化
+    （`DeepSeek Harness` 变体 → `the runtime`；user 内容不碰）；既有 Claude/Codex 指纹层不变。
+  - 封号熔断：上游 11140「账号存在异常行为，已被限制使用」→ `ErrBanned` → 立即禁用该账号
+    （封号不可冷却自愈，继续轮转只会加重处置）。
+  - 签到抖动：`schedule.checkin_jitter_minutes`（默认 15）打散整点准点签到；账号并发
+    `pool.max_in_flight` 降到官方客户端量级。签到/积分/模型列表不加会话头（社区证据：仅推理接口被拦）。
 - **防雪崩**：上游 4xx/5xx 轮转重试（不直接返回），404 短冷却 60s 不累计失败
 - **请求体上限**：`maxBodyBytes` = 32 MiB，超限由 `http.MaxBytesReader` 返回 **413 `request_too_large`**
   并落 stderr 日志。**勿改回 `io.LimitReader`**——它会静默截断超限请求体，使 JSON 变半截、

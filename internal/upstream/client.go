@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ const (
 	ErrServer                     // 5xx 上游故障
 	ErrClient                     // 其他 4xx / 业务错误
 	ErrDailyQuota                 // 6004 当日额度耗尽 → 冷却到上游给出的重置时刻
+	ErrBanned                     // 11140 账号被上游风控限制 → 立即禁用，不再拿它轮转
 )
 
 func (k ErrKind) String() string {
@@ -47,6 +49,8 @@ func (k ErrKind) String() string {
 		return "client"
 	case ErrDailyQuota:
 		return "daily_quota"
+	case ErrBanned:
+		return "banned"
 	default:
 		return "none"
 	}
@@ -73,40 +77,91 @@ var hardMarkers = []string{
 
 var sessionDeadMarkers = []string{"Offline user session not found", "12153"}
 
+// bannedMarkers 账号被上游风控限制（code 11140）：
+//
+//	{"code":11140,"msg":"request illegal",
+//	 "displayMsg":{"zh":"账号存在异常行为，已被限制使用"},
+//	 "displayTips":{"zh":"系统检测到该账号存在异常使用行为，如需申诉请提交反馈"}}
+//
+// 这是「封号」而非限流：重试或换模型都不会自愈，继续拿它轮转只会把一个已受限的号
+// 反复打向上游（加重处置）。命中即永久禁用，等人工处理后重新登录。
+var bannedMarkers = []string{
+	"account has been restricted",
+	"has been restricted due to unusual activity",
+	"due to unusual activity",
+	"appeal this restriction",
+	"账号存在异常行为",
+	"帳號存在異常行為",
+	"11140",
+}
+
 // dailyQuotaMarkers 当日额度耗尽（code 6004）：不是限流，要冷却到上游给出的重置时刻。
+//
+// 上游同一语义有两套文案，中文这套此前漏判（2026-10-21 空跑实测）：
+//
+//	EN: usage exceeds frequency limit, ... your usage will reset at 2026-10-18 21:33:33 UTC+8,
+//	    alternatively, you can switch to the other models to continue using it.
+//	ZH: 您的使用量已超出频率限制，将在 2026-10-21 23:45:28 UTC+8 重置，
+//	    您也可以切换其他模型继续使用。
+//
+// 只按 "reset at" 匹配会让中文 6004 掉到 429 分支、只冷却 60 秒，
+// 随后整段时间反复打这个已耗尽的模型（v19.1 修过同一类问题的英文形态）。
 var dailyQuotaMarkers = []string{
 	"your usage will reset at", "usage will reset at",
 	"当日额度", "今日额度已用完",
+	"切换其他模型继续使用", "使用量已超出频率限制",
 }
 
 // DailyQuotaReset 从 6004 响应体中解析上游给出的重置时间。
-// 上游文案形如 "... your usage will reset at 2026-10-18 21:33:00 ..."，时区为 UTC+8。
+// 上游文案两种形态（时区均为 UTC+8）：
+//
+//	EN: "... your usage will reset at 2026-10-18 21:33:00 ..."
+//	ZH: "... 将在 2026-10-21 23:45:28 UTC+8 重置 ..."
+//
 // 解析失败返回零值，由调用方回退到次日 04:00。
 func DailyQuotaReset(body string) time.Time {
-	lower := strings.ToLower(body)
-	idx := strings.Index(lower, "reset at")
-	if idx < 0 {
-		return time.Time{}
-	}
-	rest := strings.TrimSpace(body[idx+len("reset at"):])
-	rest = strings.TrimLeft(rest, " :：")
 	layouts := []string{
 		"2006-01-02 15:04:05",
 		"2006-01-02 15:04",
 		"2006/01/02 15:04:05",
 		"2006-01-02T15:04:05",
 	}
-	// 截取到第一个明显的非时间字符，避免尾部标点干扰
-	if len(rest) > 19 {
-		rest = rest[:19]
-	}
 	loc := time.FixedZone("UTC+8", 8*3600)
-	for _, l := range layouts {
-		if t, err := time.ParseInLocation(l, strings.TrimSpace(rest), loc); err == nil {
+	parse := func(s string) time.Time {
+		s = strings.TrimSpace(s)
+		for _, l := range layouts {
+			if t, err := time.ParseInLocation(l, s, loc); err == nil {
+				return t
+			}
+		}
+		return time.Time{}
+	}
+	// 英文形态：取 "reset at" 之后的串（与历史行为一致）。
+	if idx := strings.Index(strings.ToLower(body), "reset at"); idx >= 0 {
+		rest := strings.TrimLeft(strings.TrimSpace(body[idx+len("reset at"):]), " :：")
+		if len(rest) > 19 {
+			rest = rest[:19]
+		}
+		if t := parse(rest); !t.IsZero() {
 			return t
 		}
 	}
+	// 中文形态及任何其它排布：直接扫正文里第一个日期时间串。
+	if m := dateTimeRe.FindString(body); m != "" {
+		return parse(strings.Replace(m, "T", " ", 1))
+	}
 	return time.Time{}
+}
+
+// dateTimeRe 匹配响应体里的日期时间串（含 T 分隔形态）。
+var dateTimeRe = regexp.MustCompile(`\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?`)
+
+// jsonSpaceReplacer 剥掉 JSON 里的空白，用于容错匹配 "code": 6004 这类带空格的写法。
+var jsonSpaceReplacer = strings.NewReplacer(" ", "", "\t", "", "\n", "", "\r", "")
+
+// hasBizCode 判断响应体是否携带指定业务 code（与文案无关）。
+func hasBizCode(body string, code int) bool {
+	return strings.Contains(jsonSpaceReplacer.Replace(body), fmt.Sprintf(`"code":%d`, code))
 }
 
 // Classify 按 HTTP 状态码 + body 判定错误类别。
@@ -123,6 +178,20 @@ func Classify(status int, body string) ErrKind {
 	for _, m := range sessionDeadMarkers {
 		if strings.Contains(body, m) {
 			return ErrSessionDead
+		}
+	}
+	// 封号（11140）优先于一切冷却类判定：已受限的账号再多冷却都不会恢复。
+	// 业务 code 比文案可靠（文案中英交替、措辞会改，code 不会）。
+	// 2026-10-21 实测：中文 6004 文案不含任何既有 marker，只按文案会掉到 429 分支。
+	if hasBizCode(body, 11140) {
+		return ErrBanned
+	}
+	if hasBizCode(body, 6004) {
+		return ErrDailyQuota
+	}
+	for _, m := range bannedMarkers {
+		if strings.Contains(lower, strings.ToLower(m)) || strings.Contains(body, m) {
+			return ErrBanned
 		}
 	}
 	// 当日额度耗尽（6004）优先于 429：它需要冷却到上游给的重置时刻，而不是固定短冷却。
@@ -343,9 +412,11 @@ type ModelInfo struct {
 // 取桌面视角（与维护者在官方客户端看到的模型一致），需 x-client-platform: workbuddy。
 func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
 	url := c.chatBase(a) + "/console/enterprises/personal/models"
-	ua := clientUA
+	ua := UserAgentFor(a)
 	if a != nil && a.Region() == "global" {
 		url = c.BillingBaseGlob + "/v3/config"
+		// 国际站 /v3/config 按 UA 返回不同目录：保留 5.5.2 桌面视角（21 个模型，
+		// 与官方客户端下拉一致）；换成新版 UA 会切到另一套目录，故沿用原值。
 		ua = "WorkBuddy/5.5.2"
 	}
 	req, err := http.NewRequest(http.MethodGet, url, nil)

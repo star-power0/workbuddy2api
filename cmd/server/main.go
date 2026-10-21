@@ -83,12 +83,17 @@ func main() {
 	up := upstream.New()
 	up.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
 	up.SanitizeFingerprints = cfg.Features.SanitizeBlacklistFingerprints
+	// 出站身份（UA）双区对齐：空值回落编译期默认（官方当前版本）。
+	upstream.SetUserAgents(cfg.Identity.UACN, cfg.Identity.UAGlobal)
+	uaCN, uaGlobal := upstream.ActiveUserAgents()
+	log.Printf("outbound identity: cn=%q global=%q", uaCN, uaGlobal)
 
 	sch := scheduler.New(scheduler.Config{
 		Pool:           p,
 		Upstream:       up,
 		CheckinHours:   cfg.Schedule.CheckinHours,
 		KeepaliveHours: cfg.Schedule.KeepaliveHours,
+		JitterMinutes:  cfg.Schedule.CheckinJitterMinutes,
 	})
 
 	h := server.NewHandler(server.Config{
