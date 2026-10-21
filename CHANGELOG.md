@@ -1,5 +1,18 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-10-22 · v20.0.1：冗余清理 + 文档对齐（无行为变更）
+
+- 删除孤儿函数 `sanitizeContent`（v20.0 引入 `sanitizeContentScoped` 后生产代码无调用方，
+  仅其自身测试在用）；`TestMultimodalTextPartOnly` 改走 `sanitizeContentScoped(content, false)`（逐字等价）。
+- README 对齐实际行为：
+  - 「错误分类」表补 **6004 单模型冷却**（v19.1 引入却一直没写进表）与 **11140 封号永久禁用** 两行；
+    状态机图补「上游封号」出口；签到行注明抖动。
+  - 「配置说明」样例补 `identity.ua_cn/ua_global` 与 `schedule.checkin_jitter_minutes`（此前只改了
+    config.example.json，README 样例自称与之保持一致却漏了新字段）。
+  - 「防雪崩」条目修正为实际行为：429/404/5xx 轮转，**400 直接透传**（v18.4 改的，文档一直写着旧行为）。
+  - `/status` 端点说明补 `model_cooling`（omitempty，仅在有模型级冷却时出现）。
+- `go build` / `go vet` / `go test ./... -count=1` 全绿；运行中的服务不受影响（未重编、未重启）。
+
 ## 2026-10-22 · v20.0：风控升级应对（2026-10 封号潮）——身份对齐 + 品牌词脱敏 + 头族血缘 + 封号熔断
 
 ### 背景（2026-10-19 ~ 10-21 一线证据）
