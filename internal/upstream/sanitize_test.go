@@ -86,7 +86,7 @@ func TestMultimodalTextPartOnly(t *testing.T) {
 		map[string]any{"type": "text", "text": ccIdentity},
 		imgPart,
 	}
-	out, changed := sanitizeContent(content)
+	out, changed := sanitizeContentScoped(content, false)
 	if !changed {
 		t.Fatal("expected change")
 	}

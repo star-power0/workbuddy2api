@@ -14,7 +14,7 @@
 | 登录 | `login-workbuddy.ps1`（国内默认；海外 `.\login-workbuddy.ps1 -Site intl`） |
 | 区域 | `region: "all"` 双区混跑：国内+海外账号同池，模型按所属区路由 |
 | 模型 | GLM / DeepSeek / Kimi / MiniMax 等，白名单在 `/admin` 勾选管理（两区开关独立） |
-| 积分 | 国内约 699/700，自动签到 09:00 / 21:00（两区各自签到） |
+| 积分 | 国内约 699/700，自动签到 09:00 / 21:00（两区各自签到，向后随机抖动 0~15 分钟） |
 | 工具调用 | ✅ 完整支持（本机执行，agent 后端可用） |
 | 请求体上限 | **32 MiB**（`handler.go` `maxBodyBytes`）；超限返回 413 `request_too_large` |
 | 已知问题 | 详见 CHANGELOG.md（最新 v20.0：2026-10 封号潮应对——身份对齐 + 品牌词脱敏 + 头族血缘 + 封号熔断） |
@@ -25,7 +25,8 @@
 - 🔄 **多账号轮转** — 三因子加权随机选号（credits ×闲置×成功率），防热点 + 防惊群（100ms 窗口）
 - 🛠 **工具调用** — 完整支持 OpenAI tools/tool_choice，流式 `tool_calls` 按 index 合并
 - 📡 **流式 + 非流式** — 上游 SSE 透传；非流式本地聚合（上游拒绝非流式请求）
-- ⏰ **定时签到** — 每日 09:00 / 21:00 自动签到 + 积分查询，积分耗尽账号次日 04:00 自动恢复
+- ⏰ **定时签到** — 每日 09:00 / 21:00 自动签到 + 积分查询（整点向后随机抖动 0~15 分钟，
+  `checkin_jitter_minutes` 可调；准点定时是最直白的机器特征），积分耗尽账号次日 04:00 自动恢复
 - 📊 **积分监控** — `/admin` 控制台一键查询全部账号剩余/总量/百分比
 - 🖥 **管理台（v18 重做）** — 亮色五页控制台（运行概览/账号池/密钥管理/模型白名单/请求日志），
   侧栏 hash 路由 + 移动端响应式；纯 CSS 用量图表（今日/累计卡片、7 天 Token 趋势柱状图、
@@ -120,10 +121,15 @@ curl -s http://localhost:7863/v1/chat/completions \
   },
   "schedule": {
     "checkin_hours": [9, 21],
+    "checkin_jitter_minutes": 15,
     "keepalive_hours": [22]
   },
   "upstream": {
     "timeout_seconds": 120
+  },
+  "identity": {
+    "ua_cn": "WorkBuddy/5.8.3 WorkBuddy/5.8.3 CLI/2.161.0",
+    "ua_global": "WorkBuddy/5.8.4 WorkBuddy/5.8.4 CLI/2.161.0"
   },
   "features": {
     "sanitize_blacklist_fingerprints": true
@@ -148,6 +154,10 @@ curl -s http://localhost:7863/v1/chat/completions \
 }
 ```
 
+> 字段说明（v20.0 新增两个）：
+> - `schedule.checkin_jitter_minutes`：签到/保活在整点基础上向后随机偏移 0~N 分钟（默认 15，0 = 准点）。准点、分秒不差的定时请求是最直白的机器特征，官方客户端不会这样。
+> - `identity.ua_cn` / `identity.ua_global`：出站客户端 UA（留空 = 用编译期默认，即上文对齐的官方当前版本）。上游按 UA 版本号识别「是否官方客户端」，官方发版后在这里改字符串即可，无需重新编译。两区版本号不同，勿共用一条。
+
 **注意**：`cooldown.hard_credit` / `cooldown.err_threshold` / `cooldown.err_cooldown` 三个历史键已退役。硬冷却固定为**次日 04:00**（本地时区，`CooldownUntilTomorrow4AM`），连续错误语义并入熔断器（`pool.breaker_threshold` 触发指数退避）。旧配置中的这些键因 JSON 未知字段被自然忽略，不报错。
 
 ## 账号轮换与冷却策略
@@ -157,16 +167,18 @@ curl -s http://localhost:7863/v1/chat/completions \
 ```
 Healthy → Cooling → (签到恢复) → Healthy
    ↓           ↑
-Disabled ←────┘ (session 死亡，永久)
+Disabled ←────┘ (session 死亡 / 上游封号，永久)
 ```
 
 ### 错误分类
 
 | 错误类型 | 冷却策略 | 恢复方式 |
 |---|---|---|
-| **402 + 余额关键词** | 冷却到**次日 04:00** | 签到任务（09:00/21:00）自动恢复 |
+| **402 + 余额关键词** | 冷却到**次日 04:00** | 签到任务（09:00/21:00，带抖动）自动恢复 |
 | **429 限流** | 60s 短冷却 | 到期自动恢复 |
+| **6004 当日额度耗尽**（code 判别 + 中英文案） | 只封该账号下的**这一个模型**，冷却到上游给的重置时刻（UTC+8）；解析不到退次日 04:00 | 到点自动解封；换其他模型立即可用 |
 | **401 + session 死亡** | **永久禁用** | 人工重新登录 |
+| **11140 账号封禁**（code 判别 + 「账号存在异常行为」中英文案） | **永久禁用** + stderr 醒目日志，立即停止轮转 | 不可自愈，人工申诉/处理后重新登录 |
 | **404 上游偶发** | 60s 短冷却（不累计错误计数） | 到期自动恢复 |
 | **5xx 上游故障** | 喂熔断计数（`pool.breaker_threshold` 触发指数退避熔断） | 熔断到期自动恢复 / 成功清零 |
 | **网络抖动** | **不计失败**，立即换号重试 | 即时 |
@@ -232,7 +244,7 @@ Disabled ←────┘ (session 死亡，永久)
 |---|---|---|
 | `POST /v1/chat/completions` | Bearer | OpenAI 兼容聊天补全（流式/非流式） |
 | `GET /v1/models` | Bearer | 模型列表（动态拉取 + 静态兜底） |
-| `GET /status` | Bearer | 账号状态汇总（total/healthy/cooling/disabled + 每账号详情） |
+| `GET /status` | Bearer | 账号状态汇总（total/healthy/cooling/disabled 计数 + 每账号详情，含模型级冷却 `model_cooling`） |
 | `GET /healthz` | 无 | 健康检查（无健康账号时 503） |
 
 ### `/admin` 控制台端点
@@ -271,8 +283,8 @@ Disabled ←────┘ (session 死亡，永久)
   - 封号熔断：上游 11140「账号存在异常行为，已被限制使用」→ `ErrBanned` → 立即禁用该账号
     （封号不可冷却自愈，继续轮转只会加重处置）。
   - 签到抖动：`schedule.checkin_jitter_minutes`（默认 15）打散整点准点签到；账号并发
-    `pool.max_in_flight` 降到官方客户端量级。签到/积分/模型列表不加会话头（社区证据：仅推理接口被拦）。
-- **防雪崩**：上游 4xx/5xx 轮转重试（不直接返回），404 短冷却 60s 不累计失败
+    `pool.max_in_flight` 控制在近官方客户端量级（出厂 3，本机 4）。签到/积分/模型列表不加会话头（社区证据：仅推理接口被拦）。
+- **防雪崩**：上游 429/404/5xx 轮转换号重试；**400 请求体错误直接透传**（换号必然同败，不烧轮转预算——v18.4）
 - **请求体上限**：`maxBodyBytes` = 32 MiB，超限由 `http.MaxBytesReader` 返回 **413 `request_too_large`**
   并落 stderr 日志。**勿改回 `io.LimitReader`**——它会静默截断超限请求体，使 JSON 变半截、
   被下游误报成「model 缺失 / 白名单错误」（v16 修复的真实故障，排查代价极高）。

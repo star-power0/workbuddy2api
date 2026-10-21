@@ -100,34 +100,6 @@ func hasFingerprint(text string) bool {
 	return sanitizeHdrRe.MatchString(text)
 }
 
-// sanitizeContent 兼容字符串与多模态数组；只动 text part，image 等 part 不动。
-// 返回净化后的值及是否发生变化。
-func sanitizeContent(v any) (any, bool) {
-	switch c := v.(type) {
-	case string:
-		s := sanitizeText(c)
-		return s, s != c
-	case []any:
-		changed := false
-		for _, p := range c {
-			m, ok := p.(map[string]any)
-			if !ok {
-				continue
-			}
-			text, ok := m["text"].(string)
-			if !ok {
-				continue
-			}
-			if s := sanitizeText(text); s != text {
-				m["text"] = s
-				changed = true
-			}
-		}
-		return c, changed
-	}
-	return v, false
-}
-
 // sanitizeToolCalls 净化 assistant.tool_calls[].function.arguments。
 //
 // arguments 是**字符串化的 JSON**（不是对象），因此按文本走 sanitizeText 即可。
