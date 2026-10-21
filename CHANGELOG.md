@@ -41,8 +41,8 @@
 7. **签到/保活抖动**（`scheduler.go`）：`JitterMinutes`（config `schedule.checkin_jitter_minutes`，
    默认 15）把整点准点触发向后随机推 0~N 分钟——分秒不差的整点签到是最直白的机器特征。
    `Run` 改用计划时刻的 `Hour()` 判定触发档位（抖动后 `time.Now()` 可能跨整点）。
-8. **并发降档**（`config.json`）：`pool.max_in_flight` 10 → **2**（官方客户端量级；
-   单账号在途 10 是本次评估里最大的行为暴露面）。
+8. **并发降档**（`config.json`）：`pool.max_in_flight` 10 → **4**（维护者拍板；2 过紧影响
+   DSH 并行工具调用，4 仍在近官方客户端量级）。
 
 ### 测试（internal/upstream/riskcontrol_test.go、internal/scheduler/jitter_test.go）
 - 双区 UA：默认值/配置覆盖/空串回落/三段式形态/`CommonHeaders` 按 Region 取 UA。
