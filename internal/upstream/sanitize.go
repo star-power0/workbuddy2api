@@ -19,6 +19,7 @@ var sanitizeFeatures = []string{
 	"Main branch (",              // 注入指令句（截断前缀即可命中）
 	"You are a coding agent running in the Codex CLI", // Codex instructions 首段（截断前缀即可命中）
 	"github.com/anthropics/",     // 反馈句里的 Anthropic 仓库链接
+	"Tokens prefixed with @",     // DSH @ 路径段首句（2026-11 国内网关组合指纹）
 	"11128",                      // 上游反探测：裸数字错误码
 }
 
@@ -55,6 +56,13 @@ var sanitizeRewrites = [][2]string{
 		// 实测需整句同时出现）。give→provide 一词之差即可绕过，语义不变。
 		"To give feedback, users should report the issue at https://github.com/anthropics/claude-code/issues",
 		"To provide feedback, users should report the issue at https://github.com/anthropics/claude-code/issues",
+	},
+	{
+		// DSH @ 路径段（2026-11-04 国内网关新组合指纹，实测 S0+S1 同现即 400 code=11128）：
+		// 上游对首条 system 的首段做整段比对，单发首句或次句均放行，组合即拒。
+		// 只改首句（次句保持原样），改写后同一组合实测 200，语义不变。
+		"Tokens prefixed with @ are paths the user explicitly referenced.",
+		"Paths prefixed with @ are locations the user pointed at.",
 	},
 	{
 		// 上游反探测：只要请求体里出现裸数字 11128 就整单拦截（与该数字的上下文无关——

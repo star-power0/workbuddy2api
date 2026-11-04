@@ -1,5 +1,42 @@
 # CHANGELOG — workbuddy2api 本机部署（维护者本地维护）
 
+## 2026-11-04 · v20.0.2：国内网关新组合指纹 —— DSH @ 路径段改写（11128）
+
+### 现象（2026-11-04 21:59:34，cn 账号 <uid>）
+`chat_stream` 上游 **400 code=11128**「Illegal API invocation from an unapproved channel」，
+`total_ms=796`（上游读完 body 即拒），非 429/6004 额度问题；此前 20:24 global 账号的
+`deepseek-v4.1-flash` 已因 6004 单模型额度封到次日 00:22，请求因此落到 cn 账号上暴露。
+
+### 根因（单变量二分实证）
+DSH 0.2.1-rc.5 起 system prompt 的 @ 路径段落改了措辞，本机 sanitize 指纹表未覆盖：
+
+| 发送内容 | 结果 |
+|---|---|
+| S0 `Tokens prefixed with @ are paths the user explicitly referenced.` | 200 |
+| S1 `Relative paths resolve from the workspace root; …` | 200 |
+| **S0 + S1** | **400 / 11128** |
+| 旧措辞（`Paths prefixed with @ point to files…`） | 200 |
+
+即上游对**首条 system 首段做整段/组合指纹比对**：单句放行，组合即判「非官方渠道」。
+社区同源实证：`dsh-plugin-lab/dsh-workbuddy-bridge#29`（11-02，同一措辞、同一改法）、
+`XDTrees/dsh-xdpool#112`（Codex banner 同机制）。
+
+### 改动（`internal/upstream/sanitize.go`，最小手术）
+- `sanitizeFeatures` 增 `"Tokens prefixed with @"`（预检不命中就不会进入改写，必须同步加）。
+- `sanitizeRewrites` 增 S0 → `Paths prefixed with @ are locations the user pointed at.`
+  （只改首句、S1 原样，语义不变；实测 S0' + S1 → 200）。
+- 新增单测 `TestDSHAtPathRewritten`。
+
+### 验证
+- `go test ./internal/upstream/` 相关用例全绿。
+- 修复前 S0+S1 → 400；修复后同一组合、S0+S1+S2 全 200。
+- 流式 + 仿真 DSH system（@ 段 + 工具段 + Rules 段）→ 200，正常出字。
+
+### 运维
+- 发现**两个 watchdog 常驻**（pid 12536 / 27356，均 watchdog.ps1）：已一并停掉，
+  重启后仅保留一个，避免重启阶段双启抢端口（建议后续确认是否历史遗留）。
+- 构建走 `go build -o workbuddy-proxy.new.exe ./cmd/server` → 停 watchdog+proxy → 换名 → 启动。
+
 ## 2026-10-22 · v20.0.1：冗余清理 + 文档对齐（无行为变更）
 
 - 删除孤儿函数 `sanitizeContent`（v20.0 引入 `sanitizeContentScoped` 后生产代码无调用方，

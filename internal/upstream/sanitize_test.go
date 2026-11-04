@@ -37,6 +37,20 @@ func TestBranchRewritten(t *testing.T) {
 	}
 }
 
+// DSH @ 路径段：2026-11 国内网关组合指纹（首句+次句同现即 400 code=11128）。
+// 首句必须被改写，次句保持原样。
+func TestDSHAtPathRewritten(t *testing.T) {
+	in := "Tokens prefixed with @ are paths the user explicitly referenced. " +
+		"Relative paths resolve from the workspace root; absolute paths identify files or directories on the host."
+	out := sanitizeText(in)
+	if strings.Contains(out, "Tokens prefixed with @ are paths the user explicitly referenced.") {
+		t.Errorf("DSH at-path sentence not rewritten: %q", out)
+	}
+	if !strings.Contains(out, "Relative paths resolve from the workspace root;") {
+		t.Errorf("second sentence should stay untouched: %q", out)
+	}
+}
+
 func TestBillingHeaderStrippedValueIrrelevant(t *testing.T) {
 	out := sanitizeText(ccHeader)
 	if strings.Contains(out, "x-anthropic-billing-header") {
