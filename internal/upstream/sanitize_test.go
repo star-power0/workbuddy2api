@@ -258,19 +258,6 @@ func TestFeedbackSentenceRewritten(t *testing.T) {
 	}
 }
 
-// 裸数字 11128 反探测：code=11128 / 裸 11128 / 中文语境全改写为 11-128。
-func TestBare11128Rewritten(t *testing.T) {
-	for _, in := range []string{"error code=11128", "11128", "错误码 11128"} {
-		out := sanitizeText(in)
-		if strings.Contains(out, "11128") {
-			t.Errorf("bare 11128 not rewritten: %q -> %q", in, out)
-		}
-		if !strings.Contains(out, "11-128") {
-			t.Errorf("expected 11-128 in %q", out)
-		}
-	}
-}
-
 // 相邻错误码不误伤：11148/11101/99999 原样保留。
 func TestAdjacentErrorCodesNotTouched(t *testing.T) {
 	in := "codes 11148 11101 99999"

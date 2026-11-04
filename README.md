@@ -6,7 +6,7 @@
 
 | 项 | 值 |
 |---|---|
-| 上游来源 | Sliverkiss/workbuddy2api（Go，本地补丁维护，改动见 CHANGELOG.md） |
+| 上游来源 | **原仓库 `Sliverkiss/workbuddy2api` 已删库（404）**，本项目是在此基础上的自维护分叉：`git remote` 的 origin 已失效，**不能 `git pull` 同步**，所有改动以 CHANGELOG.md 为准。可参考的同源继承仓库：`HanawaBanana/workbuddy2api`（Go，最接近）、`ardeyouxipianyi/workbuddy2api-hub`（Python，架构不同，不可直接合并；其 README 于 2026-10-23 声明上游收紧非官方客户端识别并转入低频维护） |
 | 服务地址 | `http://127.0.0.1:8091/v1`（OpenAI Chat Completions 兼容，支持 tools） |
 | 鉴权 | 主 key 见 `config.json` 的 `api_key`（自动路由）；分区 key 见 `region_keys` 的 `cn` / `global`（强制对应区额度池）；附加密钥 `wb-sk-*` 可在 `/admin` 密钥管理页签发 |
 | 控制台 | `http://127.0.0.1:8091/admin`（五页控制台：运行概览 / 账号池 / 密钥管理 / 模型白名单 / 请求日志；用量图表 + 日历回看，账号标 CN/INTL 区） |
@@ -17,7 +17,7 @@
 | 积分 | 国内约 699/700，自动签到 09:00 / 21:00（两区各自签到，向后随机抖动 0~15 分钟） |
 | 工具调用 | ✅ 完整支持（本机执行，agent 后端可用） |
 | 请求体上限 | **32 MiB**（`handler.go` `maxBodyBytes`）；超限返回 413 `request_too_large` |
-| 已知问题 | 详见 CHANGELOG.md（最新 v20.0：2026-10 封号潮应对——身份对齐 + 品牌词脱敏 + 头族血缘 + 封号熔断） |
+| 已知问题 | 详见 CHANGELOG.md（最新 v20.0.3：11-128 封锁面实测复核 + 冗余自映射规则清理；上游 Sliverkiss 仓库已删，本项目为自维护分叉） |
 
 ## 功能特性
 
@@ -278,8 +278,11 @@ Disabled ←────┘ (session 死亡 / 上游封号，永久)
   - 身份版本：双区 UA 对齐官方当前版（CN `WorkBuddy/5.8.3 WorkBuddy/5.8.3 CLI/2.161.0`、
     INTL `WorkBuddy/5.8.4 WorkBuddy/5.8.4 CLI/2.161.0`），可在 `config.json` 的 `identity.ua_cn` /
     `identity.ua_global` 覆盖（官方发版免编译对齐）；版本过旧会被判非官方客户端。
-  - 内容指纹：`sanitize_scope.go` 对 system/developer 追加品牌词中性化
-    （`DeepSeek Harness` 变体 → `the runtime`；user 内容不碰）；既有 Claude/Codex 指纹层不变。
+  - 内容指纹：`sanitize_scope.go` 对 **system/developer 限定作用域**的品牌词中性化
+    （正则 `(?i)deepseek[ \t_-]*harness` → `the runtime`，连字符/下划线/空格串形态一并覆盖）。
+    **user / assistant / tool 内容与 `tools[]` 描述一律不碰**——2026-11-04 逐条实测：这些位置
+    出现品牌词仍返回 200，只有 system 里的精确形态被拦；扩大作用域既无收益又会改坏用户数据。
+    既有 Claude/Codex 指纹层不变。
   - 封号熔断：上游 11140「账号存在异常行为，已被限制使用」→ `ErrBanned` → 立即禁用该账号
     （封号不可冷却自愈，继续轮转只会加重处置）。
   - 签到抖动：`schedule.checkin_jitter_minutes`（默认 15）打散整点准点签到；账号并发
