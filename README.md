@@ -1,23 +1,16 @@
-# WorkBuddy2API（本地维护版）
+# WorkBuddy2API
 
 > WorkBuddy CN（CodeBuddy / copilot.tencent.com）+ 海外版（workbuddy.ai）的 OpenAI 兼容反向代理，支持 OAuth 登录、多账号双区轮转、工具调用与流式响应。
 
-## 本地部署卡（2026-09-19）
+## 简介
 
-| 项 | 值 |
-|---|---|
-| 上游来源 | **原仓库 `Sliverkiss/workbuddy2api` 已删库（404）**，本项目是在此基础上的自维护分叉：`git remote` 的 origin 已失效，**不能 `git pull` 同步**，所有改动以 CHANGELOG.md 为准。可参考的同源继承仓库：`HanawaBanana/workbuddy2api`（Go，最接近）、`ardeyouxipianyi/workbuddy2api-hub`（Python，架构不同，不可直接合并；其 README 于 2026-10-23 声明上游收紧非官方客户端识别并转入低频维护） |
-| 服务地址 | `http://127.0.0.1:8091/v1`（OpenAI Chat Completions 兼容，支持 tools） |
-| 鉴权 | 主 key 见 `config.json` 的 `api_key`（自动路由）；分区 key 见 `region_keys` 的 `cn` / `global`（强制对应区额度池）；附加密钥 `wb-sk-*` 可在 `/admin` 密钥管理页签发 |
-| 控制台 | `http://127.0.0.1:8091/admin`（五页控制台：运行概览 / 账号池 / 密钥管理 / 模型白名单 / 请求日志；用量图表 + 日历回看，账号标 CN/INTL 区） |
-| 启停 | 桌面快捷方式 `WorkBuddy Proxy`（launch.vbs 一键直达，自动拉起服务）；或 `start-workbuddy.cmd` / `stop-workbuddy.cmd`（watchdog 守护） |
-| 登录 | `login-workbuddy.ps1`（国内默认；海外 `.\login-workbuddy.ps1 -Site intl`） |
-| 区域 | `region: "all"` 双区混跑：国内+海外账号同池，模型按所属区路由 |
-| 模型 | GLM / DeepSeek / Kimi / MiniMax 等，白名单在 `/admin` 勾选管理（两区开关独立） |
-| 积分 | 国内约 699/700，自动签到 09:00 / 21:00（两区各自签到，向后随机抖动 0~15 分钟） |
-| 工具调用 | ✅ 完整支持（本机执行，agent 后端可用） |
-| 请求体上限 | **32 MiB**（`handler.go` `maxBodyBytes`）；超限返回 413 `request_too_large` |
-| 已知问题 | 详见 CHANGELOG.md（最新 v20.0.3：11-128 封锁面实测复核 + 冗余自映射规则清理；上游 Sliverkiss 仓库已删，本项目为自维护分叉） |
+WorkBuddy CN（CodeBuddy / copilot.tencent.com）与海外版（workbuddy.ai）的 OpenAI 兼容反向代理，支持 OAuth 登录、多账号双区轮转、工具调用与流式响应。
+
+- 接口：`POST /v1/chat/completions`（OpenAI Chat Completions 兼容，支持 tools）
+- 控制台：`/admin`（运行概览 / 账号池 / 密钥管理 / 模型白名单 / 请求日志）
+- 鉴权：主 key 见 `config.json` 的 `api_key`；分区 key 见 `region_keys` 的 `cn` / `global`
+- 请求体上限 32 MiB，超限返回 413 `request_too_large`
+- 部署方式见下方「快速开始」，默认端口 `:7863`
 
 ## 功能特性
 
@@ -46,7 +39,7 @@
 ### 1. 克隆 & 配置
 
 ```bash
-git clone https://github.com/Sliverkiss/workbuddy2api.git
+git clone https://github.com/star-power0/workbuddy2api.git
 cd workbuddy2api
 cp config.example.json config.json
 # 编辑 config.json，设置 api_key
@@ -73,7 +66,7 @@ docker compose up -d --build
 
 ### 4. 验证
 
-> **端口以 `config.json` 的 `listen` 为准**：本机脚本部署为 `127.0.0.1:8091`，出厂默认（Docker / `config.example.json`）为 `:7863`。下方示例沿用上游默认端口，本机执行时请替换为 8091。
+> **端口以 `config.json` 的 `listen` 为准**：出厂默认为 `:7863`，下方示例沿用该端口。若修改了 `listen`，请同步替换示例中的地址。
 
 
 ```bash

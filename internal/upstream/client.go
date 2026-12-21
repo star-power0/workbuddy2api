@@ -409,7 +409,7 @@ type ModelInfo struct {
 // 国际站该端点不存在（APISIX 500），走 /v3/config。
 // 国际站 /v3/config 按 UA 返回不同目录：WorkBuddy/5.5.2 桌面客户端视角（21 个，与官方客户端
 // 模型下拉一致，含 gpt-6-astra / hy4-preview-f / hy3 免费标）；CLI UA 返回 35 个 CLI 视角。
-// 取桌面视角（与维护者在官方客户端看到的模型一致），需 x-client-platform: workbuddy。
+// 取桌面视角（与官方客户端的模型下拉一致），需 x-client-platform: workbuddy。
 func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
 	url := c.chatBase(a) + "/console/enterprises/personal/models"
 	ua := UserAgentFor(a)
