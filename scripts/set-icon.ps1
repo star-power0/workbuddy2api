@@ -4,7 +4,7 @@
 $ws = New-Object -ComObject WScript.Shell
 $desktop = [Environment]::GetFolderPath('Desktop')
 $lnk = $ws.CreateShortcut("$desktop\WorkBuddy Proxy.lnk")
-$lnk.IconLocation = 'A:\workspace\workbuddy2api\assets\icon.ico,0'
+$lnk.IconLocation = 'A:\ClaudeWorkspace\workbuddy2api\assets\icon.ico,0'
 $lnk.Save()
 ie4uinit.exe -show
 Write-Output "ICON UPDATED: $($lnk.IconLocation)"

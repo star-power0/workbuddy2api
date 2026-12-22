@@ -7,7 +7,7 @@
 Option Explicit
 Const HEALTH = "http://127.0.0.1:8091/healthz"
 Const ADMIN  = "http://127.0.0.1:8091/admin"
-Const BASE   = "A:\workspace\workbuddy2api"
+Const BASE   = "A:\ClaudeWorkspace\workbuddy2api"
 
 Dim sh, fso, chrome, i, ok
 Set sh = CreateObject("WScript.Shell")

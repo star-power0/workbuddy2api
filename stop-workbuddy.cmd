@@ -7,7 +7,7 @@ echo   WorkBuddy Proxy - Stop
 echo ============================================================
 echo.
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "A:\workspace\workbuddy2api\stop-helper.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "A:\ClaudeWorkspace\workbuddy2api\stop-helper.ps1"
 
 echo.
 echo Auto-close in 3s...

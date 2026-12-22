@@ -1,5 +1,11 @@
 # CHANGELOG — workbuddy2api 本机部署（自维护分叉）
 
+## 2026-12-23 · 启动脚本旧路径修复
+
+- 项目目录已从 `A:\workspace\workbuddy2api` 迁移到 `A:\ClaudeWorkspace\workbuddy2api`，`launch.vbs`、`watchdog.vbs`、`watchdog.ps1`、`start-workbuddy.cmd`、`stop-workbuddy.cmd`、`scripts/make-shortcut.ps1`、`scripts/set-icon.ps1` 仍硬编码旧路径。
+- 全部更新为 `A:\ClaudeWorkspace\workbuddy2api`。
+- 验收：`wscript launch.vbs` 退出码 0，Chrome 控制台窗口正常打开，`8091/healthz` 返回 200。
+
 ## 2026-11-04 · v20.0.3：冗余清理 + 11-128 封锁面复核 + 文档对齐
 
 ### ⚑ 更正 v20.0.2 的因果结论（重要）

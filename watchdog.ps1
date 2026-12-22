@@ -4,7 +4,7 @@
 # from /healthz when no healthy account — connection failure is the only
 # "down" signal). Logs to data\watchdog.log.
 $ErrorActionPreference = 'Continue'
-$proj  = 'A:\workspace\workbuddy2api'
+$proj  = 'A:\ClaudeWorkspace\workbuddy2api'
 $exe   = Join-Path $proj 'workbuddy-proxy.exe'
 $log   = Join-Path $proj 'data\watchdog.log'
 $health = 'http://127.0.0.1:8091/healthz'

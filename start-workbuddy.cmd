@@ -20,7 +20,7 @@ if %errorlevel%==0 (
 )
 
 REM -- pre-check: auths dir has credentials? --
-if not exist "A:\workspace\workbuddy2api\auths\*.json" (
+if not exist "A:\ClaudeWorkspace\workbuddy2api\auths\*.json" (
     echo [!] No account logged in yet. Run login-workbuddy.ps1 first.
     echo.
     C:\Windows\System32\ping.exe -n 9 127.0.0.1 >nul
@@ -28,7 +28,7 @@ if not exist "A:\workspace\workbuddy2api\auths\*.json" (
 )
 
 echo [*] Launching hidden watchdog...
-wscript.exe "A:\workspace\workbuddy2api\watchdog.vbs"
+wscript.exe "A:\ClaudeWorkspace\workbuddy2api\watchdog.vbs"
 
 REM -- poll for health up to 15s --
 echo [*] Waiting for service to come up...
@@ -60,7 +60,7 @@ if defined CHROME (
     echo [*] Opening admin window in Google Chrome...
     REM Same marker as launch.vbs: stop-helper.ps1 closes this window by
     REM command-line feature when the service stops (keep ASCII only here).
-    start "" "%CHROME%" --user-data-dir="A:\workspace\workbuddy2api\data\admin-profile" --workbuddy-admin-window --no-first-run --no-default-browser-check --app=http://127.0.0.1:8091/admin
+    start "" "%CHROME%" --user-data-dir="A:\ClaudeWorkspace\workbuddy2api\data\admin-profile" --workbuddy-admin-window --no-first-run --no-default-browser-check --app=http://127.0.0.1:8091/admin
 ) else (
     echo [*] Chrome not found, opening with default browser...
     start "" "http://127.0.0.1:8091/admin"
@@ -75,7 +75,7 @@ exit /b 0
 echo.
 echo ============================================================
 echo   [FAIL] Service not up within 15s. Check log:
-echo   A:\workspace\workbuddy2api\data\watchdog.log
+echo   A:\ClaudeWorkspace\workbuddy2api\data\watchdog.log
 echo ============================================================
 echo.
 C:\Windows\System32\ping.exe -n 11 127.0.0.1 >nul

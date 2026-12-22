@@ -5,8 +5,8 @@
 $ws = New-Object -ComObject WScript.Shell
 $desktop = [Environment]::GetFolderPath('Desktop')
 $lnk = $ws.CreateShortcut("$desktop\WorkBuddy Proxy.lnk")
-$lnk.TargetPath = 'A:\workspace\workbuddy2api\launch.vbs'
-$lnk.WorkingDirectory = 'A:\workspace\workbuddy2api'
+$lnk.TargetPath = 'A:\ClaudeWorkspace\workbuddy2api\launch.vbs'
+$lnk.WorkingDirectory = 'A:\ClaudeWorkspace\workbuddy2api'
 $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
 if (Test-Path $chrome) { $lnk.IconLocation = "$chrome,0" }
 $lnk.Description = 'WorkBuddy Proxy admin console (auto-starts the service)'
